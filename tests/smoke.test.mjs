@@ -1,0 +1,29 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+const dir=await mkdtemp(path.join(tmpdir(),'tw-test-'));
+const port=await new Promise(resolve=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+const base=`http://127.0.0.1:${port}`;
+const password='TestOnly-Owner-Password!';
+const env={...process.env,NODE_ENV:'development',DATABASE_URL:'',AUTH_SECRET:'local-test-secret-0000000000000000000',OWNER_PASSWORD:password,LOCAL_DATA_FILE:path.join(dir,'world.json'),PORT:String(port)};
+let child;
+async function start(){child=spawn(process.execPath,['server-build/server/src/index.js'],{env,stdio:'inherit'});for(let i=0;i<100;i++){try{if((await fetch(base+'/api/health')).ok)return;}catch{}await new Promise(r=>setTimeout(r,50));}throw Error('server startup failed');}
+async function stop(){if(!child||child.exitCode!==null)return;await new Promise(r=>{child.once('exit',r);child.kill();});}
+async function rpc(method,args=[],token=''){const r=await fetch(base+'/api/game',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({method,args})});return {status:r.status,...await r.json()};}
+test('auth, registration, roles, race, saving and restart',async()=>{try{
+ await start();
+ assert.equal((await fetch(base+'/')).status,200);assert.equal((await fetch(base+'/dist/src/main.js')).status,200);assert.equal((await fetch(base+'/assets/audio/key_ok.wav')).status,200);
+ assert.equal((await fetch(base+'/assets/%2e%2e%2fserver-build/server/src/index.js')).status,404);
+ assert.equal((await rpc('snapshot')).status,401);assert.equal((await rpc('login',['TW-OWNER-01','wrong'])).status,400);
+ const owner=await rpc('login',['TW-OWNER-01',password]);assert.equal(owner.status,200);assert.equal(owner.snapshot.classes.length,0);assert.equal(owner.snapshot.rankings['GLOBAL:CPM'].length,0);assert.equal(owner.snapshot.rooms.length,0);
+ const token=owner.result.token;const cls=await rpc('createClass',['テスト組','学校'],token);assert.equal(cls.status,200);
+ const a=await rpc('registerWithClass',[cls.result.classCode,'プレイヤー甲']);const b=await rpc('registerWithClass',[cls.result.classCode,'プレイヤー乙']);assert.equal(a.status,200);assert.equal(b.status,200);assert.equal(a.result.generatedPassword.length,18);assert.equal(a.snapshot.user.role,'PLAYER');assert.equal(a.snapshot.classes.length,0);assert.equal((await rpc('createClass',['不正クラス',''],a.result.token)).status,400);assert.equal((await rpc('updateUserRole',[a.result.profile.userId,'OWNER'],a.result.token)).status,400);
+ const room=await rpc('createOnlineRoom',['テスト対戦','VERSUS_RACE',true,8],a.result.token);assert.equal(room.status,200);const joined=await rpc('joinOnlineRoomByCode',[room.result.roomCode],b.result.token);assert.equal(joined.result.participants.length,2);const match=await rpc('startRoom',[room.result.id],a.result.token);assert.equal(match.result.status,'PLAYING');const guest=await rpc('roomInfo',[room.result.id],b.result.token);assert.deepEqual(guest.result.matchQuestions,match.result.matchQuestions);const win=await rpc('updateRoomProgress',[room.result.id,100,500,200],a.result.token);assert.equal(win.result.winnerId,a.result.profile.userId);assert.equal((await rpc('roomInfo',[room.result.id],b.result.token)).result.status,'FINISHED');
+ const score=await rpc('submitTrainingSession',[{mode:'WORD',durationMs:30000,totalKeystrokes:42,correctKeystrokes:40,missKeystrokes:2,completedWords:3,maxCombo:20,weakKeys:{a:2},weakWords:{},questionIds:['q-01','q-02','q-03']}],a.result.token);assert.equal(score.status,200);assert.equal(score.snapshot.user.stats.bestCpm,80);
+ const raw=await readFile(env.LOCAL_DATA_FILE,'utf8');assert.ok(!raw.includes(a.result.generatedPassword));assert.ok(!raw.includes(password));assert.ok(raw.includes('scrypt:'));
+ await stop();await start();const back=await rpc('login',[a.result.accountCode,a.result.generatedPassword]);assert.equal(back.status,200);assert.equal(back.snapshot.user.stats.bestCpm,80);assert.equal(back.snapshot.rankings['GLOBAL:CPM'][0].displayName,'プレイヤー甲');
+ }finally{await stop();await rm(dir,{recursive:true,force:true});}});

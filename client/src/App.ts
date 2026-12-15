@@ -1,0 +1,916 @@
+import {
+  GAME_MODES,
+} from '../../shared/constants/gameModes.js';
+import { COSMETIC_CATALOG } from '../../shared/constants/worldData.js';
+import { RomajiTypingFSM } from '../../shared/typing/romajiEngine.js';
+import type {
+  GameCenterMode,
+  RegisterWithClassResponse,
+  TrainingSubMode,
+  TypingQuestion,
+  TypingStatsSummary,
+  UserProfile,
+  VerifiedTypingResult,
+} from '../../shared/types/index.js';
+import { escapeHtml, hasRolePermission } from '../../shared/utils/security.js';
+import { soundManager } from './audio/soundManager.js';
+import { WorldCanvasRenderer } from './canvas/worldCanvas.js';
+import { AdminDashboardController } from './modes/adminDashboard.js';
+import { GameCenterController } from './modes/gameCenter.js';
+import { OnlineModeController, type OnlineTab } from './modes/onlineMode.js';
+import { PartyEventsController, type PartyHubTab } from './modes/partyGames.js';
+import { WorldModesController, type WorldSubView } from './modes/worldModes.js';
+import { apiClient, type LobbyBootstrapData } from './services/apiClient.js';
+
+type AppView =
+  | 'auth'
+  | 'lobby'
+  | 'training'
+  | 'gamecenter'
+  | 'online'
+  | 'world'
+  | 'party'
+  | 'admin';
+
+export class TypingWorldApp {
+  private overlay: HTMLElement;
+  private canvasRenderer: WorldCanvasRenderer;
+  private gameCenter: GameCenterController;
+  private onlineMode: OnlineModeController;
+  private worldModes: WorldModesController;
+  private partyEvents: PartyEventsController;
+  private adminDash: AdminDashboardController;
+
+  private view: AppView = 'auth';
+  private authTab: 'register' | 'login' = 'register';
+  private authError = '';
+  private newlyRegistered: RegisterWithClassResponse | null = null;
+
+  private lobbyData: LobbyBootstrapData | null = null;
+
+  // Training Dojo state
+  private trainingSubMode: TrainingSubMode = 'WORD';
+  private trainingRunning = false;
+  private trainingResult: VerifiedTypingResult | null = null;
+  private questions: TypingQuestion[] = [];
+  private qIndex = 0;
+  private fsm: RomajiTypingFSM | null = null;
+  private sessionStartMs = 0;
+  private correctKeys = 0;
+  private missKeys = 0;
+  private combo = 0;
+  private maxCombo = 0;
+  private weakKeys: Record<string, number> = {};
+  private weakWords: Record<string, number> = {};
+  private targetWordCount = 6;
+  private keyListener: (e: KeyboardEvent) => void;
+
+  constructor(canvas: HTMLCanvasElement, overlay: HTMLElement) {
+    this.overlay = overlay;
+    this.canvasRenderer = new WorldCanvasRenderer(canvas);
+    this.canvasRenderer.start();
+
+    const refreshProfile = async () => {
+      this.lobbyData = await apiClient.getLobbyBootstrap();
+      this.syncWindowGameState();
+    };
+
+    this.gameCenter = new GameCenterController(overlay, this.canvasRenderer, {
+      onExitToLobby: () => {
+        void this.enterLobby();
+      },
+      onProfileUpdated: refreshProfile,
+      onStateSync: ({ score, combo, cpm }) => {
+        if (!window.game) return;
+        window.game.state.score = score;
+        const p = window.game.state.player as Record<string, unknown> | undefined;
+        if (p) {
+          p.combo = combo;
+          p.cpm = cpm;
+        }
+      },
+    });
+
+    this.onlineMode = new OnlineModeController(overlay, this.canvasRenderer, {
+      onExitToLobby: () => {
+        void this.enterLobby();
+      },
+      onProfileUpdated: refreshProfile,
+    });
+
+    this.worldModes = new WorldModesController(overlay, this.canvasRenderer, {
+      onExitToLobby: () => {
+        void this.enterLobby();
+      },
+      onProfileUpdated: refreshProfile,
+    });
+
+    this.partyEvents = new PartyEventsController(overlay, this.canvasRenderer, {
+      onExitToLobby: () => {
+        void this.enterLobby();
+      },
+      onProfileUpdated: refreshProfile,
+    });
+
+    this.adminDash = new AdminDashboardController(overlay, {
+      onExitToLobby: () => {
+        void this.enterLobby();
+      },
+    });
+
+    this.keyListener = (e: KeyboardEvent) => this.handleGlobalKeyDown(e);
+    window.addEventListener('keydown', this.keyListener);
+
+    const unlockOnce = () => {
+      soundManager.unlock();
+      if (this.view === 'training' || this.view === 'gamecenter') {
+        soundManager.playBgm('training');
+      } else {
+        soundManager.playBgm('town');
+      }
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce);
+    window.addEventListener('keydown', unlockOnce);
+
+    this.registerWindowGameHandle();
+  }
+
+  public async mount(): Promise<void> {
+    await apiClient.init();
+    this.render();
+    window.setInterval(()=>{if(this.view==='lobby' && !document.hidden)void apiClient.getLobbyBootstrap().then(data=>{if(this.view==='lobby'){this.lobbyData=data;this.render();}}).catch(()=>{});},20000);
+  }
+
+  private disposeSubControllers(): void {
+    this.trainingRunning = false;
+    this.gameCenter.dispose();
+    this.onlineMode.dispose();
+    this.worldModes.dispose();
+    this.partyEvents.dispose();
+  }
+
+  private registerWindowGameHandle(): void {
+    window.game = {
+      state: {
+        screen: 'title',
+        view: 'auth',
+        score: 0,
+        lives: 3,
+        player: {
+          displayName: '',
+          level: 1,
+          coins: 0,
+          cpm: 0,
+          combo: 0,
+        },
+      },
+      sim: (seconds: number) => {
+        const steps = Math.max(1, Math.round(seconds * 60));
+        const dt = seconds / steps;
+        for (let i = 0; i < steps; i++) {
+          this.canvasRenderer.step(dt);
+        }
+        this.canvasRenderer.render();
+      },
+      pause: () => this.canvasRenderer.pause(),
+      resume: () => this.canvasRenderer.resume(),
+    };
+  }
+
+  private syncWindowGameState(): void {
+    if (!window.game) return;
+    const prof = this.lobbyData?.profile;
+    window.game.state.screen = this.view === 'auth' ? 'title' : 'playing';
+    window.game.state.view = this.view;
+    window.game.state.score = this.trainingResult?.cpm ?? this.correctKeys * 10;
+    window.game.state.player = {
+      displayName: prof?.displayName ?? '',
+      level: prof?.level ?? 1,
+      coins: prof?.coins ?? 0,
+      cpm: this.computeLiveCpm(),
+      combo: this.combo,
+    };
+  }
+
+  private computeLiveCpm(): number {
+    if (!this.trainingRunning || !this.sessionStartMs) return 0;
+    const elapsedMin = Math.max(1 / 60, (Date.now() - this.sessionStartMs) / 60_000);
+    return Math.round(this.correctKeys / elapsedMin);
+  }
+
+  private async enterLobby(): Promise<void> {
+    this.disposeSubControllers();
+    this.lobbyData = await apiClient.getLobbyBootstrap();
+    this.view = 'lobby';
+    this.canvasRenderer.setMode('town');
+    this.canvasRenderer.setTownHeroY(0.65);
+    soundManager.playBgm('town');
+    this.syncWindowGameState();
+    this.render();
+  }
+
+  private openTrainingDojo(): void {
+    this.disposeSubControllers();
+    this.view = 'training';
+    this.trainingResult = null;
+    this.canvasRenderer.setMode('dojo');
+    soundManager.playBgm('training');
+    this.syncWindowGameState();
+    this.render();
+  }
+
+  private openGameCenter(initialMode: GameCenterMode | null = null): void {
+    this.disposeSubControllers();
+    this.view = 'gamecenter';
+    this.syncWindowGameState();
+    this.gameCenter.open(initialMode);
+  }
+
+  private openOnlineMode(tab: OnlineTab): void {
+    this.disposeSubControllers();
+    this.view = 'online';
+    this.syncWindowGameState();
+    this.onlineMode.open(tab);
+  }
+
+  private openWorldMode(subView: WorldSubView): void {
+    this.disposeSubControllers();
+    this.view = 'world';
+    this.syncWindowGameState();
+    this.worldModes.open(subView);
+  }
+
+  private openPartyEvents(tab: PartyHubTab): void {
+    this.disposeSubControllers();
+    this.view = 'party';
+    this.syncWindowGameState();
+    this.partyEvents.open(tab);
+  }
+
+  private openAdminDashboard(): void {
+    this.disposeSubControllers();
+    this.view = 'admin';
+    this.syncWindowGameState();
+    this.adminDash.open();
+  }
+
+  private startTrainingRun(subMode: TrainingSubMode): void {
+    this.trainingSubMode = subMode;
+    this.trainingResult = null;
+    this.trainingRunning = true;
+    const weak = this.lobbyData?.stats.weakKeys ?? {};
+    this.questions = apiClient.getQuestions(subMode, weak);
+    this.targetWordCount = subMode === 'DAILY_TEST' ? 8 : subMode === 'SENTENCE' ? 5 : 6;
+    this.qIndex = 0;
+    this.correctKeys = 0;
+    this.missKeys = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.weakKeys = {};
+    this.weakWords = {};
+    this.sessionStartMs = Date.now();
+    this.fsm = new RomajiTypingFSM(this.questions[0].reading);
+    soundManager.playSfx('btn_click');
+    this.syncWindowGameState();
+    this.render();
+
+    const hidden = this.overlay.querySelector<HTMLInputElement>('#mobile-typing-input');
+    hidden?.focus();
+  }
+
+  private handleGlobalKeyDown(e: KeyboardEvent): void {
+    if (this.view === 'gamecenter') {
+      this.gameCenter.handleKeyDown(e);
+      return;
+    }
+    if (this.view === 'online') {
+      this.onlineMode.handleKeyDown(e);
+      return;
+    }
+    if (this.view === 'world') {
+      this.worldModes.handleKeyDown(e);
+      return;
+    }
+    if (this.view === 'party') {
+      this.partyEvents.handleKeyDown(e);
+      return;
+    }
+    if (this.view !== 'training' || !this.trainingRunning || !this.fsm) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      this.trainingRunning = false;
+      this.render();
+      return;
+    }
+    if (e.key.length !== 1) return;
+    if (!/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+
+    e.preventDefault();
+    this.processTypingChar(e.key.toLowerCase());
+  }
+
+  private processTypingChar(char: string): void {
+    if (!this.fsm || !this.trainingRunning) return;
+    const outcome = this.fsm.handleKey(char);
+
+    if (outcome.hit) {
+      this.correctKeys += 1;
+      this.combo += 1;
+      this.maxCombo = Math.max(this.maxCombo, this.combo);
+      this.canvasRenderer.triggerTypingHit(this.combo);
+
+      if (this.combo > 0 && this.combo % 10 === 0) {
+        soundManager.playSfx('combo_up');
+      } else {
+        soundManager.playSfx('key_ok');
+      }
+
+      if (outcome.wordCompleted) {
+        this.canvasRenderer.triggerWordClear();
+        soundManager.playSfx('word_clear');
+        this.qIndex += 1;
+        if (this.qIndex >= this.targetWordCount || this.qIndex >= this.questions.length) {
+          void this.finishTrainingRun();
+          return;
+        }
+        this.fsm = new RomajiTypingFSM(this.questions[this.qIndex].reading);
+      }
+    } else {
+      this.missKeys += 1;
+      this.combo = 0;
+      const expected = outcome.expectedKey || char;
+      if (expected) {
+        this.weakKeys[expected] = (this.weakKeys[expected] ?? 0) + 1;
+      }
+      const curQ = this.questions[this.qIndex];
+      if (curQ) {
+        this.weakWords[curQ.display] = (this.weakWords[curQ.display] ?? 0) + 1;
+      }
+      this.canvasRenderer.triggerTypingMiss();
+      soundManager.playSfx('key_miss');
+    }
+
+    this.syncWindowGameState();
+    this.updateLiveTypingDom();
+  }
+
+  private async finishTrainingRun(): Promise<void> {
+    this.trainingRunning = false;
+    const durationMs = Math.max(1000, Date.now() - this.sessionStartMs);
+
+    try {
+      const result = await apiClient.submitTrainingSession({
+        mode: this.trainingSubMode,
+        durationMs,
+        totalKeystrokes: this.correctKeys + this.missKeys,
+        correctKeystrokes: this.correctKeys,
+        missKeystrokes: this.missKeys,
+        completedWords: this.qIndex,
+        maxCombo: this.maxCombo,
+        weakKeys: this.weakKeys,
+        weakWords: this.weakWords,
+        questionIds: this.questions.slice(0, this.qIndex).map((q) => q.id),
+      });
+      this.trainingResult = result;
+      this.lobbyData = await apiClient.getLobbyBootstrap();
+      if (result.leveledUp) {
+        soundManager.playSfx('level_up');
+      }
+    } catch (err) {
+      this.authError = err instanceof Error ? err.message : 'スコア送信に失敗しました。';
+    }
+
+    this.syncWindowGameState();
+    this.render();
+  }
+
+  private updateLiveTypingDom(): void {
+    if (!this.fsm) return;
+    const state = this.fsm.getDisplayState();
+    const q = this.questions[this.qIndex];
+    const total = this.correctKeys + this.missKeys;
+    const acc = total > 0 ? ((this.correctKeys / total) * 100).toFixed(1) : '100.0';
+
+    const elPrompt = this.overlay.querySelector('#live-prompt-jp');
+    const elKana = this.overlay.querySelector('#live-kana');
+    const elRomaji = this.overlay.querySelector('#live-romaji');
+    const elCpm = this.overlay.querySelector('#live-cpm');
+    const elAcc = this.overlay.querySelector('#live-acc');
+    const elCombo = this.overlay.querySelector('#live-combo');
+    const elProg = this.overlay.querySelector('#live-prog');
+
+    if (elPrompt && q) elPrompt.textContent = q.display;
+    if (elKana) {
+      elKana.innerHTML = `<span class="kana-done">${escapeHtml(state.typedKana)}</span><span class="kana-todo">${escapeHtml(state.remainingKana)}</span>`;
+    }
+    if (elRomaji) {
+      const nextChar = state.remainingRomaji.slice(0, 1);
+      const rest = state.remainingRomaji.slice(1);
+      elRomaji.innerHTML = `<span class="romaji-done">${escapeHtml(state.typedRomaji)}</span>${
+        nextChar ? `<span class="romaji-next">${escapeHtml(nextChar)}</span>` : ''
+      }<span class="romaji-todo">${escapeHtml(rest)}</span>`;
+    }
+    if (elCpm) elCpm.textContent = String(this.computeLiveCpm());
+    if (elAcc) elAcc.textContent = `${acc}%`;
+    if (elCombo) elCombo.textContent = String(this.combo);
+    if (elProg) elProg.textContent = `${this.qIndex + 1} / ${this.targetWordCount}`;
+  }
+
+  // ==================== RENDERING ====================
+  private render(): void {
+    if (this.view === 'auth') {
+      this.renderAuthScreen();
+    } else if (this.view === 'lobby') {
+      this.renderLobbyScreen();
+    } else if (this.view === 'training') {
+      this.renderTrainingScreen();
+    } else if (this.view === 'gamecenter') {
+      this.gameCenter.render();
+    } else if (this.view === 'online') {
+      this.onlineMode.render();
+    } else if (this.view === 'world') {
+      this.worldModes.render();
+    } else if (this.view === 'party') {
+      this.partyEvents.render();
+    } else if (this.view === 'admin') {
+      this.adminDash.render();
+    }
+  }
+
+  private renderAuthScreen(): void {
+    const reg = this.newlyRegistered;
+
+    if (reg) {
+      this.overlay.innerHTML = `
+        <div class="auth-shell">
+          <div class="rpg-panel title-banner interactive">
+            <h1 class="pixel-title">TYPING WORLD</h1>
+            <div class="subtitle-jp">アカウント作成が完了しました！</div>
+          </div>
+          <div class="rpg-panel auth-card interactive">
+            <p style="font-size:14px; line-height:1.5; color:#fde047; font-weight:700; margin-bottom:8px;">
+              ⚠ パスワードはこの画面で一度だけ表示されます！必ずメモまたはコピーしてください。
+            </p>
+            <div class="password-reveal-box">
+              <div style="font-size:12px; color:#94a3b8;">アカウントID</div>
+              <div class="password-mono" style="color:#7dd3fc;">${escapeHtml(reg.accountCode)}</div>
+              <div style="font-size:12px; color:#94a3b8; margin-top:8px;">自動生成パスワード（18文字）</div>
+              <div class="password-mono" id="gen-pass-text">${escapeHtml(reg.generatedPassword)}</div>
+              <button class="rpg-btn rpg-btn-sky" id="btn-copy-pass" style="margin-top:8px;">📋 パスワードをコピー</button>
+              <div id="copy-feedback" style="font-size:12px; color:#4ade80; margin-top:6px; min-height:16px;"></div>
+            </div>
+            <div style="font-size:13px; color:#cbd5e1; margin-bottom:12px;">
+              表示名：<strong>${escapeHtml(reg.profile.displayName)}</strong> ／ クラス：<strong>${escapeHtml(reg.profile.className || '')}</strong>
+            </div>
+            <button class="rpg-btn rpg-btn-emerald" id="btn-enter-town" style="width:100%; font-size:16px;">
+              ⚔ はじまりの街へ出発する！
+            </button>
+          </div>
+        </div>
+      `;
+
+      this.overlay.querySelector('#btn-copy-pass')?.addEventListener('click', () => {
+        soundManager.playSfx('btn_click');
+        const text = `ID: ${reg.accountCode} / PASS: ${reg.generatedPassword}`;
+        navigator.clipboard?.writeText(text).catch(() => {});
+        const fb = this.overlay.querySelector('#copy-feedback');
+        if (fb) fb.textContent = 'コピーしました！忘れない場所に保存してね。';
+      });
+
+      this.overlay.querySelector('#btn-enter-town')?.addEventListener('click', () => {
+        soundManager.playSfx('btn_click');
+        this.newlyRegistered = null;
+        void this.enterLobby();
+      });
+      return;
+    }
+
+    this.overlay.innerHTML = `
+      <div class="auth-shell">
+        <div class="rpg-panel title-banner interactive">
+          <h1 class="pixel-title">TYPING WORLD</h1>
+          <div class="subtitle-jp">タイピングで世界を遊び、遊びながらタイピングが上達する</div>
+        </div>
+
+        <div class="rpg-panel auth-card interactive">
+          <div class="auth-tabs">
+            <button class="auth-tab ${this.authTab === 'register' ? 'active' : ''}" id="tab-register">
+              クラスIDで新規登録
+            </button>
+            <button class="auth-tab ${this.authTab === 'login' ? 'active' : ''}" id="tab-login">
+              アカウントでログイン
+            </button>
+          </div>
+
+          ${this.authError ? `<div class="error-banner">${escapeHtml(this.authError)}</div>` : ''}
+
+          ${
+            this.authTab === 'register'
+              ? `
+            <form id="form-register">
+              <div class="form-group">
+                <label>
+                  <span>先生からもらったクラスID</span>
+                </label>
+                <input class="form-input" id="input-class-code" type="text" placeholder="先生から発行されたID" autocomplete="off" />
+              </div>
+              <div class="form-group">
+                <label>
+                  <span>ゲーム内表示名（2〜16文字・HTMLタグ不可）</span>
+                </label>
+                <input class="form-input" id="input-display-name" type="text" maxlength="20" placeholder="例: ゆうしゃタロウ" autocomplete="off" />
+              </div>
+              <button type="submit" class="rpg-btn" style="width:100%; font-size:15px;">
+                ✨ 18文字パスワードを発行して登録
+              </button>
+            </form>
+          `
+              : `
+            <form id="form-login">
+              <div class="form-group">
+                <label><span>アカウントID</span></label>
+                <input class="form-input" id="input-account-id" type="text" placeholder="例: TW-123456" autocomplete="off" />
+              </div>
+              <div class="form-group">
+                <label><span>18文字パスワード</span></label>
+                <input class="form-input" id="input-account-pass" type="password" placeholder="登録時に発行されたパスワード" autocomplete="off" />
+              </div>
+              <button type="submit" class="rpg-btn rpg-btn-sky" style="width:100%; font-size:15px;">
+                🔑 はじまりの街へログイン
+              </button>
+            </form>
+          `
+          }
+        </div>
+      </div>
+    `;
+
+    this.overlay.querySelector('#tab-register')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.authTab = 'register';
+      this.authError = '';
+      this.render();
+    });
+    this.overlay.querySelector('#tab-login')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.authTab = 'login';
+      this.authError = '';
+      this.render();
+    });
+
+    this.overlay.querySelector('#form-register')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const code = this.overlay.querySelector<HTMLInputElement>('#input-class-code')?.value || '';
+      const name = this.overlay.querySelector<HTMLInputElement>('#input-display-name')?.value || '';
+      try {
+        this.authError = '';
+        this.newlyRegistered = await apiClient.registerWithClass(code, name);
+        this.render();
+      } catch (err) {
+        this.authError = err instanceof Error ? err.message : '登録に失敗しました。';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelector('#form-login')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const id = this.overlay.querySelector<HTMLInputElement>('#input-account-id')?.value || '';
+      const pass = this.overlay.querySelector<HTMLInputElement>('#input-account-pass')?.value || '';
+      try {
+        this.authError = '';
+        await apiClient.login(id, pass);
+        await this.enterLobby();
+      } catch (err) {
+        this.authError = err instanceof Error ? err.message : 'ログインに失敗しました。';
+        this.render();
+      }
+    });
+
+
+  }
+
+  private renderLobbyScreen(): void {
+    const data = this.lobbyData;
+    if (!data) return;
+    const p: UserProfile = data.profile;
+    const expPct = Math.min(100, Math.round((p.exp / Math.max(1, p.nextLevelExp)) * 100));
+    const canAdmin = hasRolePermission(p.role, 'TEACHER');
+    const iconItem = COSMETIC_CATALOG.find((c) => c.id === p.iconId);
+    const petItem = COSMETIC_CATALOG.find((c) => c.id === p.petId);
+
+    this.overlay.innerHTML = `
+      <div class="lobby-shell">
+        <header class="rpg-panel top-hud interactive">
+          <div class="hud-brand">
+            <span class="hud-logo">TYPING WORLD</span>
+            <span style="font-size:11px; color:#7dd3fc; background:rgba(14,165,233,0.2); border:1px solid #38bdf8; padding:2px 6px; border-radius:4px;">
+              ● オンライン ${data.onlineCount}人
+            </span>
+          </div>
+
+          <div class="hud-player-strip">
+            <div class="hud-stat-pill">
+              <span>${iconItem?.glyph ?? '🧙'} ${escapeHtml(p.displayName)}</span>
+              <span style="font-size:11px; color:#fde047;">[${escapeHtml(p.title)}]</span>
+              <span style="font-size:11px; color:#94a3b8;">${petItem?.glyph ?? '🟢'}</span>
+            </div>
+            <div class="hud-stat-pill">
+              <span style="color:#fde047;">Lv.${p.level}</span>
+              <div class="exp-bar-wrap" title="EXP ${p.exp}/${p.nextLevelExp}">
+                <div class="exp-bar-fill" style="width:${expPct}%"></div>
+              </div>
+            </div>
+            <div class="hud-stat-pill" style="color:#fde047;">
+              🪙 ${p.coins}
+            </div>
+          </div>
+
+          <div class="hud-actions">
+            ${
+              canAdmin
+                ? `<button class="rpg-btn rpg-btn-sky" id="btn-open-admin" style="padding:6px 10px; min-height:34px; font-size:12px;">🏫 /admin</button>`
+                : ''
+            }
+            <button class="rpg-btn rpg-btn-secondary" id="btn-mute" style="padding:6px 10px; min-height:34px; font-size:12px;">
+              ${soundManager.isMuted() ? '🔇 OFF' : '🔊 ON'}
+            </button>
+            <button class="rpg-btn rpg-btn-secondary" id="btn-logout" style="padding:6px 10px; min-height:34px; font-size:12px;">
+              ログアウト
+            </button>
+          </div>
+        </header>
+
+        ${
+          data.maintenance.enabled
+            ? `<div class="error-banner interactive" style="margin:0;">🛠 メンテナンス告知: ${escapeHtml(data.maintenance.message)}</div>`
+            : ''
+        }
+
+        <section class="banner-row">
+          <div class="rpg-panel event-banner interactive" style="border-color:${data.activeEvent.themeColor};">
+            <div>
+              <div style="display:flex; align-items:center; gap:8px; margin-bottom:3px;">
+                <span class="event-badge">${escapeHtml(data.eventBanner.badge)}</span>
+                <strong style="font-size:14px; color:#fef08a;">${escapeHtml(data.eventBanner.title)}</strong>
+              </div>
+              <div style="font-size:12px; color:#ffedd5;">${escapeHtml(data.eventBanner.subtitle)}</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="rpg-btn" id="btn-banner-events" style="font-size:12px; padding:6px 12px; min-height:34px;">
+                🎪 イベント＆大会へ
+              </button>
+              <button class="rpg-btn rpg-btn-emerald" id="btn-banner-party" style="font-size:12px; padding:6px 12px; min-height:34px;">
+                🎉 パーティ6種
+              </button>
+            </div>
+          </div>
+
+          <div class="rpg-panel notice-box interactive">
+            <div style="font-size:11px; font-weight:700; color:#fde047;">📢 お知らせ</div>
+            ${data.announcements
+              .slice(0, 2)
+              .map(
+                (a) =>
+                  `<div class="notice-item"><strong>[${escapeHtml(a.title)}]</strong> ${escapeHtml(a.body)}</div>`,
+              )
+              .join('')}
+          </div>
+        </section>
+
+        <section class="modes-grid">
+          ${GAME_MODES.map(
+            (m) => `
+            <button class="mode-card ${m.id === 'PARTY' || m.id === 'ADVENTURE' || m.id === 'FRIENDS' || m.id === 'WORLD' ? 'featured' : ''}" data-mode-id="${m.id}">
+              <div class="mode-card-head">
+                <span class="mode-en" style="color:${m.accentColor};">${m.iconGlyph} ${m.labelEn}</span>
+                <span class="mode-badge-play">PLAY</span>
+              </div>
+              <div class="mode-ja">${escapeHtml(m.labelJa)}</div>
+              <div class="mode-desc">${escapeHtml(m.shortDesc)}</div>
+            </button>
+          `,
+          ).join('')}
+        </section>
+      </div>
+    `;
+
+    this.overlay.querySelector('#btn-mute')?.addEventListener('click', () => {
+      soundManager.toggleMute();
+      this.render();
+    });
+    this.overlay.querySelector('#btn-logout')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.disposeSubControllers();
+      apiClient.logout();
+      this.lobbyData = null;
+      this.view = 'auth';
+      this.canvasRenderer.setTownHeroY(0.90);
+      this.syncWindowGameState();
+      this.render();
+    });
+    this.overlay.querySelector('#btn-open-admin')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.openAdminDashboard();
+    });
+    this.overlay.querySelector('#btn-banner-events')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.openPartyEvents('events');
+    });
+    this.overlay.querySelector('#btn-banner-party')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.openPartyEvents('party');
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        soundManager.playSfx('btn_click');
+        const id = btn.dataset.modeId;
+        if (id === 'TRAINING') this.openTrainingDojo();
+        else if (id === 'PARTY') this.openGameCenter(null);
+        else if (id === 'BATTLE') this.openGameCenter('BATTLE');
+        else if (id === 'RANKING') this.openOnlineMode('ranking');
+        else if (id === 'FRIENDS') this.openOnlineMode('rooms');
+        else if (id === 'ADVENTURE') this.openWorldMode('adventure');
+        else if (id === 'LIFE') this.openWorldMode('life');
+        else if (id === 'COLLECTION') this.openWorldMode('collection');
+        else if (id === 'QUESTS') this.openWorldMode('quests');
+        else if (id === 'WORLD') this.openPartyEvents('events');
+      });
+    });
+  }
+
+  private renderTrainingScreen(): void {
+    const stats: TypingStatsSummary | undefined = this.lobbyData?.stats;
+    const topWeak = stats
+      ? Object.entries(stats.weakKeys)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+      : [];
+
+    let centerHtml = '';
+
+    if (this.trainingRunning && this.fsm) {
+      const q = this.questions[this.qIndex];
+      const d = this.fsm.getDisplayState();
+      const nextChar = d.remainingRomaji.slice(0, 1);
+      const restRomaji = d.remainingRomaji.slice(1);
+
+      centerHtml = `
+        <div class="rpg-panel typing-stage-card interactive">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:12px; color:#94a3b8;">
+            <span>問題 <strong id="live-prog" style="color:#fde047;">${this.qIndex + 1} / ${this.targetWordCount}</strong></span>
+            <span>柔軟ローマ字対応（し=si/shi・小文字=l/x両対応・ん=n/nn）</span>
+          </div>
+          <div class="prompt-display-jp" id="live-prompt-jp">${escapeHtml(q.display)}</div>
+          <div class="prompt-kana" id="live-kana">
+            <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>
+          </div>
+          <div class="romaji-box" id="live-romaji">
+            <span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${
+              nextChar ? `<span class="romaji-next">${escapeHtml(nextChar)}</span>` : ''
+            }<span class="romaji-todo">${escapeHtml(restRomaji)}</span>
+          </div>
+          <div class="romaji-hint">
+            キーボードでそのまま入力してください！（ESCで中断 ／ タブレットは下をタップ）
+          </div>
+          <input id="mobile-typing-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+          <div style="margin-top:10px; display:flex; justify-content:center; gap:8px;">
+            <button class="rpg-btn rpg-btn-secondary" id="btn-focus-kbd" style="min-height:34px; font-size:12px;">⌨ 入力フォーカス</button>
+            <button class="rpg-btn rpg-btn-danger" id="btn-abort-run" style="min-height:34px; font-size:12px;">中断する</button>
+          </div>
+        </div>
+      `;
+    } else if (this.trainingResult) {
+      const r = this.trainingResult;
+      const weakEntries = Object.entries(this.weakKeys)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4);
+
+      centerHtml = `
+        <div class="rpg-panel typing-stage-card interactive">
+          <div style="font-size:13px; color:#4ade80; font-weight:700; margin-bottom:4px;">✔ サーバー検証済みリザルト</div>
+          <h2 class="pixel-title" style="font-size:32px; color:#fde047; margin-bottom:10px;">RANK ${r.rank}</h2>
+          ${
+            r.leveledUp
+              ? `<div style="background:rgba(250,204,21,0.2); border:2px solid #fde047; border-radius:6px; padding:6px; margin-bottom:10px; font-weight:700; color:#fef08a;">🎉 LEVEL UP! Lv.${r.newLevel} になりました！</div>`
+              : ''
+          }
+          <div style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; margin-bottom:14px;">
+            <div class="metric-chip">速度<br/><strong>${r.cpm}</strong> <span style="font-size:11px;">文字/分</span></div>
+            <div class="metric-chip">正確率<br/><strong style="color:#4ade80;">${r.accuracy}%</strong></div>
+            <div class="metric-chip">最大コンボ<br/><strong style="color:#38bdf8;">${r.maxCombo}</strong></div>
+            <div class="metric-chip">報酬<br/><strong style="color:#fde047;">+${r.expGained}EXP / +${r.coinsGained}🪙</strong></div>
+          </div>
+          <div style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">
+            今回の苦手キー：
+            ${
+              weakEntries.length > 0
+                ? weakEntries.map(([k, n]) => `<strong style="color:#fb7185; margin:0 4px;">${escapeHtml(k.toUpperCase())}(${n}回)</strong>`).join('')
+                : '<strong style="color:#4ade80;">ミスなし！パーフェクト！</strong>'
+            }
+          </div>
+          <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+            <button class="rpg-btn rpg-btn-emerald" id="btn-retry-run">⚔ もう一回挑戦する</button>
+            <button class="rpg-btn rpg-btn-secondary" id="btn-back-lobby-res">🏘 はじまりの街へ戻る</button>
+          </div>
+        </div>
+      `;
+    } else {
+      centerHtml = `
+        <div class="rpg-panel typing-stage-card interactive">
+          <h2 class="pixel-title" style="font-size:22px; color:#fde047; margin-bottom:6px;">⚔ タイピング道場</h2>
+          <p style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">
+            正確にタイプして魔法弾を撃ち込み、木人ダミーを攻略しよう！
+          </p>
+          <div class="submode-bar">
+            <button class="rpg-btn rpg-btn-sky" data-start-mode="WORD">単語トレーニング（6問）</button>
+            <button class="rpg-btn" data-start-mode="SENTENCE">長文トレーニング（5問）</button>
+            <button class="rpg-btn rpg-btn-emerald" data-start-mode="WEAK_POINT">苦手キー克服</button>
+            <button class="rpg-btn rpg-btn-secondary" data-start-mode="DAILY_TEST">デイリーテスト（8問）</button>
+          </div>
+          <div style="font-size:12px; color:#94a3b8;">
+            累計最高速度：<strong style="color:#38bdf8;">${stats?.bestCpm ?? 0} 文字/分</strong> ／
+            平均正確率：<strong style="color:#4ade80;">${stats?.avgAccuracy ?? 100}%</strong> ／
+            苦手キー：${
+              topWeak.length > 0
+                ? topWeak.map(([k]) => `<strong style="color:#fb7185;">${escapeHtml(k.toUpperCase())}</strong>`).join(', ')
+                : 'まだ記録がありません'
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    const total = this.correctKeys + this.missKeys;
+    const accStr = total > 0 ? `${((this.correctKeys / total) * 100).toFixed(1)}%` : '100.0%';
+
+    this.overlay.innerHTML = `
+      <div class="dojo-shell">
+        <header class="rpg-panel dojo-topbar interactive">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <button class="rpg-btn rpg-btn-secondary" id="btn-back-lobby" style="min-height:34px; padding:5px 12px; font-size:12px;">
+              ◀ 街へ戻る
+            </button>
+            <span class="pixel-title" style="font-size:16px; color:#fde047;">TRAINING DOJO</span>
+          </div>
+          <div class="dojo-metrics">
+            <div class="metric-chip">速度 <strong id="live-cpm">${this.computeLiveCpm()}</strong></div>
+            <div class="metric-chip">正確率 <strong id="live-acc" style="color:#4ade80;">${accStr}</strong></div>
+            <div class="metric-chip">コンボ <strong id="live-combo" style="color:#38bdf8;">${this.combo}</strong></div>
+            <button class="rpg-btn rpg-btn-secondary" id="btn-mute-dojo" style="min-height:32px; padding:4px 10px; font-size:12px;">
+              ${soundManager.isMuted() ? '🔇' : '🔊'}
+            </button>
+          </div>
+        </header>
+        ${centerHtml}
+      </div>
+    `;
+
+    this.overlay.querySelector('#btn-back-lobby')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.trainingRunning = false;
+      void this.enterLobby();
+    });
+    this.overlay.querySelector('#btn-back-lobby-res')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      void this.enterLobby();
+    });
+    this.overlay.querySelector('#btn-mute-dojo')?.addEventListener('click', () => {
+      soundManager.toggleMute();
+      this.render();
+    });
+    this.overlay.querySelector('#btn-retry-run')?.addEventListener('click', () => {
+      this.startTrainingRun(this.trainingSubMode);
+    });
+    this.overlay.querySelector('#btn-abort-run')?.addEventListener('click', () => {
+      soundManager.playSfx('btn_click');
+      this.trainingRunning = false;
+      this.render();
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-start-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.startMode as TrainingSubMode;
+        this.startTrainingRun(m);
+      });
+    });
+
+    const hiddenInput = this.overlay.querySelector<HTMLInputElement>('#mobile-typing-input');
+    this.overlay.querySelector('#btn-focus-kbd')?.addEventListener('click', () => {
+      hiddenInput?.focus();
+    });
+    hiddenInput?.addEventListener('input', () => {
+      const val = hiddenInput.value;
+      hiddenInput.value = '';
+      for (const ch of val) {
+        if (/^[a-zA-Z0-9\-,.!? ]$/.test(ch)) {
+          this.processTypingChar(ch.toLowerCase());
+        }
+      }
+    });
+  }
+}

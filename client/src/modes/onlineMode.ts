@@ -1,0 +1,788 @@
+import { RomajiTypingFSM } from '../../../shared/typing/romajiEngine.js';
+import type {
+  OnlineRoomInfo,
+  RankingScope,
+  RankingSortBy,
+  RoomPlayMode,
+  TypingQuestion,
+} from '../../../shared/types/index.js';
+import { escapeHtml } from '../../../shared/utils/security.js';
+import { soundManager } from '../audio/soundManager.js';
+import type { WorldCanvasRenderer } from '../canvas/worldCanvas.js';
+import { apiClient } from '../services/apiClient.js';
+
+export type OnlineTab = 'rooms' | 'friends' | 'ranking';
+
+export interface OnlineModeCallbacks {
+  onExitToLobby: () => void;
+  onProfileUpdated: () => Promise<void>;
+}
+
+const ROOM_MODE_LABEL: Record<RoomPlayMode, string> = {
+  VERSUS_RACE: '🏁 オンライン対戦レース（最大8人）',
+  COOP_BOSS: '🐉 CPU協力ボス練習',
+  PARTY_BOMB: '💣 CPUパーティ練習',
+};
+
+export class OnlineModeController {
+  private overlay: HTMLElement;
+  private canvas: WorldCanvasRenderer;
+  private cb: OnlineModeCallbacks;
+
+  private activeTab: OnlineTab = 'rooms';
+  private activeRoom: OnlineRoomInfo | null = null;
+  private statusMsg = '';
+  private errorMsg = '';
+
+  // Ranking filters
+  private rankingScope: RankingScope = 'GLOBAL';
+  private rankingSort: RankingSortBy = 'CPM';
+
+  // Live online match state
+  private matchRunning = false;
+  private matchFinished = false;
+  private matchResultSummary: {
+    won: boolean;
+    rank: number;
+    score: number;
+    cpm: number;
+    accuracy: number;
+    coins: number;
+    exp: number;
+  } | null = null;
+  private matchQuestions: TypingQuestion[] = [];
+  private matchQIdx = 0;
+  private matchTargetWords = 8;
+  private fsm: RomajiTypingFSM | null = null;
+  private correctKeys = 0;
+  private missKeys = 0;
+  private combo = 0;
+  private startMs = 0;
+  private bossHp = 400;
+  private bossMaxHp = 400;
+  private timeLeftSec = 45;
+  private tickTimer: number | null = null;
+  private pollTimer:number|null=null;
+  private polling=false;
+  private active=false;
+  private lastMatchStart=0;
+  private myId(){return apiClient.getActiveUser()?.userId;}
+  private multiplayer(){return (this.activeRoom?.participants.filter(p=>!p.isBot).length??0)>1;}
+
+  constructor(
+    overlay: HTMLElement,
+    canvas: WorldCanvasRenderer,
+    callbacks: OnlineModeCallbacks,
+  ) {
+    this.overlay = overlay;
+    this.canvas = canvas;
+    this.cb = callbacks;
+  }
+
+  public open(tab: OnlineTab = 'rooms'): void {
+    this.stopTick();
+    this.activeTab = tab;
+    this.matchRunning = false;
+    this.matchFinished = false;
+    this.matchResultSummary = null;
+    this.statusMsg = '';
+    this.errorMsg = '';
+    this.canvas.setMode('town');
+    this.render();
+    this.active=true;
+    void apiClient.refresh().then(()=>{if(this.active)this.render();}).catch(()=>{});
+    if(this.pollTimer!==null)window.clearInterval(this.pollTimer);
+    this.pollTimer=window.setInterval(()=>void this.pollRoom(),900);
+  }
+
+  public dispose(): void {
+    this.active=false;if(this.pollTimer!==null){window.clearInterval(this.pollTimer);this.pollTimer=null;}
+    this.stopTick();
+    this.matchRunning = false;
+    const room=this.activeRoom;this.activeRoom=null;if(room)void apiClient.leaveRoom(room.id).catch(()=>{});
+  }
+
+  private async pollRoom(){
+    if(!this.active||this.polling||!this.activeRoom)return;
+    this.polling=true;const id=this.activeRoom.id;
+    try{
+      if(this.matchRunning && this.multiplayer()){
+        const me=this.activeRoom.participants.find(p=>p.id===this.myId());
+        if(!me)return;
+        const r=await apiClient.updateRoomProgress(id,me.progress,me.score,Math.min(1200,me.cpm));
+        if(!this.active||this.activeRoom?.id!==id||!this.matchRunning)return;
+        const current=this.activeRoom.participants.find(p=>p.id===this.myId());
+        if(current&&r.status==='PLAYING')r.participants=r.participants.map(p=>p.id===current.id?{...p,progress:Math.max(p.progress,current.progress),score:Math.max(p.score,current.score)}:p);
+        this.activeRoom=r;if(r.status==='FINISHED')void this.finishOnlineMatch(r.winnerId===this.myId());else this.updateLiveMatchDom();
+      }else if(!this.matchRunning){
+        const before=JSON.stringify(this.activeRoom);const r=await apiClient.roomInfo(id);
+        if(!this.active||this.activeRoom?.id!==id)return;
+        this.activeRoom=r;if(r.status==='PLAYING'&&r.matchStartedAt!==this.lastMatchStart)this.beginRoomMatch();else if(before!==JSON.stringify(r))this.render();
+      }
+    }catch(err){if(this.active){this.errorMsg=err instanceof Error?err.message:'通信エラー';}}finally{this.polling=false;}
+  }
+
+  private stopTick(): void {
+    if (this.tickTimer !== null) {
+      window.clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  }
+
+  public handleKeyDown(e: KeyboardEvent): void {
+    if (!this.matchRunning || !this.fsm) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      this.stopTick();
+      this.matchRunning = false;
+      this.render();
+      return;
+    }
+    if (e.key.length !== 1 || !/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+    e.preventDefault();
+    this.processChar(e.key.toLowerCase());
+  }
+
+  private processChar(ch: string): void {
+    if (!this.fsm || !this.matchRunning || !this.activeRoom) return;
+    const outcome = this.fsm.handleKey(ch);
+    const me = this.activeRoom.participants.find((p) => p.id===this.myId());
+
+    if (outcome.hit) {
+      this.correctKeys += 1;
+      this.combo += 1;
+      this.canvas.triggerTypingHit(this.combo);
+      soundManager.playSfx(this.combo % 10 === 0 ? 'combo_up' : 'key_ok');
+
+      if (this.activeRoom.playMode === 'COOP_BOSS') {
+        this.bossHp = Math.max(0, this.bossHp - 4);
+      }
+
+      if (outcome.wordCompleted) {
+        this.matchQIdx += 1;
+        this.canvas.triggerWordClear('CLEAR!');
+        soundManager.playSfx('word_clear');
+        if (me) {
+          me.score += 120 + this.combo * 4;
+          me.progress = Math.min(100, Math.round((this.matchQIdx / this.matchTargetWords) * 100));
+        }
+        if (this.activeRoom.playMode === 'COOP_BOSS') {
+          this.bossHp = Math.max(0, this.bossHp - 28);
+          if (this.bossHp <= 0) {
+            void this.finishOnlineMatch(true);
+            return;
+          }
+        } else if (this.matchQIdx >= this.matchTargetWords) {
+          void this.finishOnlineMatch(true);
+          return;
+        }
+        const nextQ = this.matchQuestions[this.matchQIdx % this.matchQuestions.length];
+        this.fsm = new RomajiTypingFSM(nextQ.reading);
+      }
+    } else {
+      this.missKeys += 1;
+      this.combo = 0;
+      this.canvas.triggerTypingMiss();
+      soundManager.playSfx('key_miss');
+    }
+
+    this.updateLiveMatchDom();
+  }
+
+  private async startRoomMatch(): Promise<void> {
+    if (!this.activeRoom) return;
+    try { this.activeRoom = await apiClient.startRoom(this.activeRoom.id); } catch(err) {this.errorMsg=err instanceof Error?err.message:'開始できません。';this.render();return;}
+    this.beginRoomMatch();
+  }
+
+  private beginRoomMatch():void {
+    if(!this.activeRoom)return;
+    this.lastMatchStart=this.activeRoom.matchStartedAt??Date.now();
+    this.matchQuestions = this.activeRoom.matchQuestions??apiClient.getQuestions('WORD', {});
+    this.matchQIdx = 0;
+    this.matchTargetWords = this.activeRoom.playMode === 'VERSUS_RACE' ? 7 : 12;
+    this.correctKeys = 0;
+    this.missKeys = 0;
+    this.combo = 0;
+    this.startMs = this.lastMatchStart;
+    this.bossMaxHp = 280 + this.activeRoom.participants.length * 45;
+    this.bossHp = this.bossMaxHp;
+    this.timeLeftSec = 45;
+    this.matchRunning = true;
+    this.matchFinished = false;
+    this.matchResultSummary = null;
+    this.fsm = new RomajiTypingFSM(this.matchQuestions[0].reading);
+
+    this.canvas.setMode(this.activeRoom.playMode === 'COOP_BOSS' ? 'battle' : 'race');
+    soundManager.playBgm('training');
+    soundManager.playSfx('btn_click');
+
+    this.stopTick();
+    this.tickTimer = window.setInterval(() => this.onMatchTick(), 250);
+    this.render();
+    this.overlay.querySelector<HTMLInputElement>('#online-mobile-input')?.focus();
+  }
+
+  private onMatchTick(): void {
+    if (!this.matchRunning || !this.activeRoom) return;
+    this.timeLeftSec = Math.max(0,45-(Date.now()-this.startMs)/1000);
+
+    const mins = Math.max(1 / 60, (Date.now() - this.startMs) / 60_000);
+    const liveCpm = Math.round(this.correctKeys / mins);
+
+    for (const p of this.activeRoom.participants) {
+      if (p.id===this.myId()) {
+        p.cpm = liveCpm;
+      } else if (p.isBot) {
+        const step = (p.cpm / 240) * (1.2 + Math.random() * 1.4);
+        p.progress = Math.min(100, p.progress + step);
+        p.score += Math.round(step * 14);
+        if (this.activeRoom.playMode === 'COOP_BOSS') {
+          this.bossHp = Math.max(0, this.bossHp - Math.round(step * 2.2));
+        }
+      }
+    }
+
+    if (this.activeRoom.playMode === 'COOP_BOSS') {
+      this.canvas.setBattleState({
+        monsterId: 'dragon',
+        monsterHpPct: this.bossHp / Math.max(1, this.bossMaxHp),
+        heroHpPct: 1,
+        phase: 'normal',
+        guarding: false,
+        monsterWindupPct: 0,
+      });
+      if (this.bossHp <= 0) {
+        void this.finishOnlineMatch(true);
+        return;
+      }
+    } else {
+      this.canvas.setRaceState(
+        this.activeRoom.participants.slice(0, 4).map((p, idx) => ({
+          name: p.displayName,
+          progress: p.progress / 100,
+          colorIdx: idx,
+          isPlayer: p.id===this.myId(),
+        })),
+      );
+    }
+
+    if (this.timeLeftSec <= 0) {
+      void this.finishOnlineMatch(false);
+      return;
+    }
+    this.updateLiveMatchDom();
+  }
+
+  private async finishOnlineMatch(cleared: boolean): Promise<void> {
+    this.stopTick();
+    this.matchRunning = false;
+    this.matchFinished = true;
+    if (!this.activeRoom) return;
+    if(this.multiplayer()){
+      const me=this.activeRoom.participants.find(p=>p.id===this.myId());
+      if(me)try{this.activeRoom=await apiClient.updateRoomProgress(this.activeRoom.id,me.progress,me.score,Math.min(1200,me.cpm));}catch(err){this.errorMsg=err instanceof Error?err.message:'通信エラー';this.render();return;}
+    }else{this.activeRoom.status='FINISHED';await apiClient.finishRoom(this.activeRoom.id);}
+
+    const mins = Math.max(1 / 60, (Date.now() - this.startMs) / 60_000);
+    const cpm = Math.round(this.correctKeys / mins);
+    const total = Math.max(1, this.correctKeys + this.missKeys);
+    const accuracy = Number(((this.correctKeys / total) * 100).toFixed(1));
+
+    const sorted = [...this.activeRoom.participants].sort(
+      (a, b) => b.progress - a.progress || b.score - a.score,
+    );
+    const myIdx = sorted.findIndex((p) => p.id===this.myId());
+    const myRank = myIdx >= 0 ? myIdx + 1 : 1;
+    const me = sorted[myIdx >= 0 ? myIdx : 0];
+    const won =
+      this.multiplayer()?this.activeRoom.winnerId===this.myId():this.activeRoom.playMode === 'COOP_BOSS' ? this.bossHp <= 0 : cleared && myRank <= 2;
+
+    const reward = await apiClient.submitPartyOrEventSession({
+      label: ROOM_MODE_LABEL[this.activeRoom.playMode],
+      score: Math.max(200, me?.score ?? this.correctKeys * 15),
+      cpm,
+      accuracy,
+      won,
+      isOnlineRoom: true,
+    });
+
+    this.matchResultSummary = {
+      won,
+      rank: myRank,
+      score: me?.score ?? 0,
+      cpm,
+      accuracy,
+      coins: reward.coins,
+      exp: reward.exp,
+    };
+
+    if (reward.leveledUp) soundManager.playSfx('level_up');
+    await this.cb.onProfileUpdated();
+    this.render();
+  }
+
+  private updateLiveMatchDom(): void {
+    if (!this.fsm || !this.activeRoom) return;
+    const d = this.fsm.getDisplayState();
+    const q = this.matchQuestions[this.matchQIdx % this.matchQuestions.length];
+    const elP = this.overlay.querySelector('#onl-prompt');
+    const elK = this.overlay.querySelector('#onl-kana');
+    const elR = this.overlay.querySelector('#onl-romaji');
+    const elT = this.overlay.querySelector('#onl-time');
+    const elB = this.overlay.querySelector('#onl-board');
+
+    if (elP && q) elP.textContent = q.display;
+    if (elK) {
+      elK.innerHTML = `<span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>`;
+    }
+    if (elR) {
+      const next = d.remainingRomaji.slice(0, 1);
+      const rest = d.remainingRomaji.slice(1);
+      elR.innerHTML = `<span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${
+        next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''
+      }<span class="romaji-todo">${escapeHtml(rest)}</span>`;
+    }
+    if (elT) {
+      elT.textContent =
+        this.activeRoom.playMode === 'COOP_BOSS'
+          ? `ボスHP ${this.bossHp}/${this.bossMaxHp} ／ 残り ${Math.ceil(this.timeLeftSec)}秒`
+          : `残り ${Math.ceil(this.timeLeftSec)}秒 ／ 進捗 ${this.matchQIdx}/${this.matchTargetWords}`;
+    }
+    if (elB) {
+      elB.innerHTML = this.activeRoom.participants
+        .map(
+          (p) => `
+          <div style="display:flex; align-items:center; gap:8px; font-size:12px;">
+            <span style="min-width:96px; color:${p.isBot ? '#cbd5e1' : '#fde047'}; font-weight:700;">${escapeHtml(p.displayName)}</span>
+            <div style="flex:1; height:10px; background:#0f172a; border:1px solid #475569; border-radius:4px; overflow:hidden;">
+              <div style="height:100%; width:${Math.round(p.progress)}%; background:${p.isBot ? '#38bdf8' : '#34d399'};"></div>
+            </div>
+            <span style="min-width:44px; text-align:right;">${Math.round(p.progress)}%</span>
+          </div>
+        `,
+        )
+        .join('');
+    }
+  }
+
+  public render(): void {
+    if (this.matchRunning && this.activeRoom && this.fsm) {
+      this.renderLiveMatch();
+      return;
+    }
+
+    this.overlay.innerHTML = `
+      <div class="lobby-shell" style="max-width:1040px;">
+        <header class="rpg-panel top-hud interactive">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <button class="rpg-btn rpg-btn-secondary" id="btn-onl-back" style="min-height:34px; padding:5px 12px; font-size:12px;">◀ 街へ戻る</button>
+            <span class="pixel-title" style="font-size:17px; color:#fde047;">🌐 ONLINE & FRIENDS</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="rpg-btn ${this.activeTab === 'rooms' ? '' : 'rpg-btn-secondary'}" data-onl-tab="rooms" style="min-height:34px; font-size:12px;">🏠 ルーム対戦・協力</button>
+            <button class="rpg-btn ${this.activeTab === 'friends' ? '' : 'rpg-btn-secondary'}" data-onl-tab="friends" style="min-height:34px; font-size:12px;">🤝 フレンド</button>
+            <button class="rpg-btn ${this.activeTab === 'ranking' ? '' : 'rpg-btn-secondary'}" data-onl-tab="ranking" style="min-height:34px; font-size:12px;">🏆 ランキング</button>
+          </div>
+        </header>
+
+        ${this.statusMsg ? `<div class="rpg-panel interactive" style="padding:9px 14px; border-color:#34d399; color:#a7f3d0; font-size:13px;">${escapeHtml(this.statusMsg)}</div>` : ''}
+        ${this.errorMsg ? `<div class="error-banner interactive">${escapeHtml(this.errorMsg)}</div>` : ''}
+
+        ${
+          this.activeTab === 'rooms'
+            ? this.renderRoomsTab()
+            : this.activeTab === 'friends'
+              ? this.renderFriendsTab()
+              : this.renderRankingTab()
+        }
+      </div>
+    `;
+
+    this.bindEvents();
+  }
+
+  private renderLiveMatch(): void {
+    const room = this.activeRoom!;
+    const d = this.fsm!.getDisplayState();
+    const q = this.matchQuestions[this.matchQIdx % this.matchQuestions.length];
+    const next = d.remainingRomaji.slice(0, 1);
+    const rest = d.remainingRomaji.slice(1);
+
+    this.overlay.innerHTML = `
+      <div class="dojo-shell">
+        <header class="rpg-panel dojo-topbar interactive">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <button class="rpg-btn rpg-btn-danger" id="btn-abort-onl" style="min-height:34px; font-size:12px;">中断</button>
+            <span style="font-weight:700; color:#fde047;">${escapeHtml(room.name)} (${room.roomCode})</span>
+          </div>
+          <div id="onl-time" style="font-weight:700; color:#7dd3fc; font-size:13px;">
+            ${room.playMode === 'COOP_BOSS' ? `ボスHP ${this.bossHp}/${this.bossMaxHp}` : `残り ${Math.ceil(this.timeLeftSec)}秒`}
+          </div>
+        </header>
+
+        <div class="rpg-panel typing-stage-card interactive" style="margin-top:8px;">
+          <div class="prompt-display-jp" id="onl-prompt">${escapeHtml(q.display)}</div>
+          <div class="prompt-kana" id="onl-kana">
+            <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>
+          </div>
+          <div class="romaji-box" id="onl-romaji">
+            <span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''}<span class="romaji-todo">${escapeHtml(rest)}</span>
+          </div>
+          <input id="online-mobile-input" class="sr-only-input" type="text" autocomplete="off" />
+          <div id="onl-board" style="margin-top:12px; display:flex; flex-direction:column; gap:6px; text-align:left;">
+            ${room.participants
+              .map(
+                (p) => `
+              <div style="display:flex; align-items:center; gap:8px; font-size:12px;">
+                <span style="min-width:96px; color:${p.isBot ? '#cbd5e1' : '#fde047'}; font-weight:700;">${escapeHtml(p.displayName)}</span>
+                <div style="flex:1; height:10px; background:#0f172a; border:1px solid #475569; border-radius:4px; overflow:hidden;">
+                  <div style="height:100%; width:${Math.round(p.progress)}%; background:${p.isBot ? '#38bdf8' : '#34d399'};"></div>
+                </div>
+                <span style="min-width:44px; text-align:right;">${Math.round(p.progress)}%</span>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.overlay.querySelector('#btn-abort-onl')?.addEventListener('click', async () => {
+      this.stopTick();
+      this.matchRunning = false;
+      this.render();
+    });
+    const inp = this.overlay.querySelector<HTMLInputElement>('#online-mobile-input');
+    inp?.addEventListener('input', async () => {
+      const val = inp.value;
+      inp.value = '';
+      for (const ch of val) {
+        if (/^[a-zA-Z0-9\-,.!? ]$/.test(ch)) this.processChar(ch.toLowerCase());
+      }
+    });
+  }
+
+  private renderRoomsTab(): string {
+    if (this.activeRoom) {
+      const r = this.activeRoom;
+      return `
+        <div class="rpg-panel interactive" style="padding:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div>
+              <h2 style="font-size:18px; color:#fde047;">🏠 ${escapeHtml(r.name)}</h2>
+              <div style="font-size:12px; color:#7dd3fc;">
+                ルームコード: <strong style="font-family:monospace; font-size:15px; color:#ffffff;">${r.roomCode}</strong> ／
+                ${r.isPublic ? '公開ルーム' : 'プライベートルーム'} ／ ${ROOM_MODE_LABEL[r.playMode]}
+              </div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="rpg-btn rpg-btn-sky" id="btn-add-bot" style="min-height:36px; font-size:12px;">🤖 BOT追加 (${r.participants.length}/${r.maxPlayers})</button>
+              <button class="rpg-btn rpg-btn-secondary" id="btn-leave-room" style="min-height:36px; font-size:12px;">退室する</button>
+            </div>
+          </div>
+
+          ${
+            this.matchFinished && this.matchResultSummary
+              ? `
+            <div style="background:rgba(16,185,129,0.16); border:2px solid #34d399; border-radius:8px; padding:12px; margin-bottom:12px;">
+              <div style="font-size:16px; font-weight:700; color:#fde047;">
+                ${this.matchResultSummary.won ? '🎉 勝利＆クリア！' : '⚔ マッチ終了！'} （順位 #${this.matchResultSummary.rank}）
+              </div>
+              <div style="font-size:13px; color:#e2e8f0; margin-top:4px;">
+                速度 ${this.matchResultSummary.cpm}文字/分 ／ 正確率 ${this.matchResultSummary.accuracy}% ／ 報酬 +${this.matchResultSummary.exp}EXP / +${this.matchResultSummary.coins}🪙
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px; margin-bottom:14px;">
+            ${r.participants
+              .map(
+                (p) => `
+              <div style="background:rgba(15,23,42,0.85); border:2px solid ${p.isBot ? '#475569' : '#fde047'}; border-radius:6px; padding:9px;">
+                <div style="font-weight:700; font-size:13px;">${p.isHost ? '👑 ' : ''}${escapeHtml(p.displayName)}</div>
+                <div style="font-size:11px; color:#94a3b8;">Lv.${p.level} ／ ${p.isBot ? 'AIボット' : 'プレイヤー'} ／ READY</div>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+
+          <button class="rpg-btn rpg-btn-emerald" id="btn-start-room-match" ${r.hostId!==this.myId()?'disabled':''} style="width:100%; font-size:16px;">
+            ▶ マッチ開始（ソロ時はBOT自動対戦）
+          </button>
+        </div>
+      `;
+    }
+
+    const publicRooms = apiClient.listPublicRooms();
+    return `
+      <div style="display:grid; grid-template-columns:1fr 1.15fr; gap:12px;">
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">➕ ルームを作成（最大8人）</h3>
+          <form id="form-create-room" style="display:flex; flex-direction:column; gap:8px;">
+            <input class="form-input" id="room-name-inp" placeholder="ルーム名（例: 放課後タイピング大会）" />
+            <select class="form-input" id="room-mode-sel">
+              <option value="VERSUS_RACE">🏁 オンライン対戦レース</option>
+              <option value="COOP_BOSS">🐉 協力ボス討伐</option>
+              <option value="PARTY_BOMB">💣 パーティ爆弾リレー</option>
+            </select>
+            <select class="form-input" id="room-vis-sel">
+              <option value="public">🌐 公開ルーム（ロビーに表示）</option>
+              <option value="private">🔒 プライベート（コード参加のみ）</option>
+            </select>
+            <button type="submit" class="rpg-btn rpg-btn-emerald">ルームを作成する</button>
+          </form>
+
+          <h3 style="font-size:15px; color:#fde047; margin:16px 0 8px;">🔑 ルームコードで参加</h3>
+          <form id="form-join-code" style="display:flex; gap:8px;">
+            <input class="form-input" id="room-code-inp" placeholder="発行されたルームコード" style="flex:1;" />
+            <button type="submit" class="rpg-btn rpg-btn-sky">参加</button>
+          </form>
+        </div>
+
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">🌐 公開ルーム一覧（今すぐ合流OK）</h3>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${publicRooms
+              .map(
+                (r) => `
+              <div style="background:rgba(15,23,42,0.85); border:2px solid #475569; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <div style="font-weight:700; font-size:14px;">${escapeHtml(r.name)} <span style="color:#fde047; font-family:monospace;">[${r.roomCode}]</span></div>
+                  <div style="font-size:12px; color:#94a3b8;">${ROOM_MODE_LABEL[r.playMode]} ／ ${r.participants.length}/${r.maxPlayers}人</div>
+                </div>
+                <button class="rpg-btn rpg-btn-sky" data-join-code="${r.roomCode}" style="min-height:36px; font-size:12px;">入室 ▶</button>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderFriendsTab(): string {
+    const friends = apiClient.getFriends();
+    return `
+      <div style="display:grid; grid-template-columns:1fr 1.4fr; gap:12px;">
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">➕ フレンド追加</h3>
+          <p style="font-size:12px; color:#94a3b8; margin-bottom:8px;">
+            友達のアカウントID（例: <code>TW-200001</code> や <code>TW-200002</code>）を入力して追加しよう！
+          </p>
+          <form id="form-add-friend" style="display:flex; flex-direction:column; gap:8px;">
+            <input class="form-input" id="friend-code-inp" placeholder="例: TW-200001" />
+            <button type="submit" class="rpg-btn rpg-btn-emerald">フレンドに追加</button>
+          </form>
+        </div>
+
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">🤝 フレンド一覧（${friends.length}人）</h3>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${friends
+              .map(
+                (f) => `
+              <div style="background:rgba(15,23,42,0.85); border:2px solid #475569; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <div style="font-weight:700; font-size:14px;">
+                    <span style="color:${f.status === 'ONLINE' ? '#4ade80' : f.status === 'IN_GAME' ? '#fde047' : '#64748b'};">●</span>
+                    ${escapeHtml(f.displayName)} <span style="font-size:11px; color:#94a3b8;">Lv.${f.level} (${escapeHtml(f.accountCode)})</span>
+                  </div>
+                  <div style="font-size:12px; color:#cbd5e1;">${escapeHtml(f.title)} ／ 最高 ${f.bestCpm}文字/分</div>
+                </div>
+                ${
+                  f.roomCode
+                    ? `<button class="rpg-btn rpg-btn-sky" data-join-code="${f.roomCode}" style="min-height:34px; font-size:12px;">合流 (${f.roomCode})</button>`
+                    : `<span style="font-size:11px; color:#64748b;">ロビー待機中</span>`
+                }
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderRankingTab(): string {
+    const rows = apiClient.getRankings(this.rankingScope, this.rankingSort);
+    return `
+      <div class="rpg-panel interactive" style="padding:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <div style="display:flex; gap:6px;">
+            <button class="chip-btn" data-rk-scope="GLOBAL" style="${this.rankingScope === 'GLOBAL' ? 'border-color:#fde047; color:#fde047;' : ''}">🌏 全国ランキング</button>
+            <button class="chip-btn" data-rk-scope="CLASS" style="${this.rankingScope === 'CLASS' ? 'border-color:#fde047; color:#fde047;' : ''}">🏫 クラス内ランキング</button>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="chip-btn" data-rk-sort="CPM" style="${this.rankingSort === 'CPM' ? 'border-color:#38bdf8; color:#fff;' : ''}">⚡ 速度(CPM)</button>
+            <button class="chip-btn" data-rk-sort="ACCURACY" style="${this.rankingSort === 'ACCURACY' ? 'border-color:#38bdf8; color:#fff;' : ''}">🎯 正確率</button>
+            <button class="chip-btn" data-rk-sort="LEVEL" style="${this.rankingSort === 'LEVEL' ? 'border-color:#38bdf8; color:#fff;' : ''}">⭐ レベル</button>
+            <button class="chip-btn" data-rk-sort="SCORE" style="${this.rankingSort === 'SCORE' ? 'border-color:#38bdf8; color:#fff;' : ''}">🎮 モードスコア</button>
+          </div>
+        </div>
+
+        <table class="rpg-table">
+          <thead>
+            <tr>
+              <th>順位</th>
+              <th>プレイヤー</th>
+              <th>クラス</th>
+              <th>Lv</th>
+              <th>最高速度</th>
+              <th>正確率</th>
+              <th>最高スコア</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                <td style="font-weight:700; color:${r.rank <= 3 ? '#fde047' : '#e2e8f0'};">#${r.rank}</td>
+                <td><strong>${escapeHtml(r.displayName)}</strong> <span style="font-size:11px; color:#94a3b8;">${escapeHtml(r.title)}</span></td>
+                <td>${escapeHtml(r.className)}</td>
+                <td>Lv.${r.level}</td>
+                <td style="color:#38bdf8; font-weight:700;">${r.bestCpm} 文字/分</td>
+                <td style="color:#4ade80;">${r.avgAccuracy}%</td>
+                <td style="color:#fde047;">${r.bestModeScore ?? 0} pt</td>
+              </tr>
+            `,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  private bindEvents(): void {
+    this.overlay.querySelector('#btn-onl-back')?.addEventListener('click', async () => {
+      soundManager.playSfx('btn_click');
+      this.dispose();
+      this.cb.onExitToLobby();
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-onl-tab]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        soundManager.playSfx('btn_click');
+        this.activeTab = btn.dataset.onlTab as OnlineTab;
+        try{await apiClient.refresh();}catch{}
+        this.errorMsg = '';
+        this.statusMsg = '';
+        this.render();
+      });
+    });
+
+    this.overlay.querySelector('#form-create-room')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const name = this.overlay.querySelector<HTMLInputElement>('#room-name-inp')?.value || '';
+      const mode = (this.overlay.querySelector<HTMLSelectElement>('#room-mode-sel')?.value || 'VERSUS_RACE') as RoomPlayMode;
+      const isPublic = (this.overlay.querySelector<HTMLSelectElement>('#room-vis-sel')?.value || 'public') === 'public';
+      try {
+        this.activeRoom = await apiClient.createOnlineRoom(name, mode, isPublic, 8);
+        this.statusMsg = `ルームを作成しました！コード: ${this.activeRoom.roomCode}`;
+        this.errorMsg = '';
+        this.render();
+      } catch (err) {
+        this.errorMsg = err instanceof Error ? err.message : '作成に失敗しました。';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelector('#form-join-code')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const code = this.overlay.querySelector<HTMLInputElement>('#room-code-inp')?.value || '';
+      try {
+        this.activeRoom = await apiClient.joinOnlineRoomByCode(code);
+        this.activeTab = 'rooms';
+        this.statusMsg = `ルーム「${this.activeRoom.name}」に参加しました！`;
+        this.errorMsg = '';
+        this.render();
+      } catch (err) {
+        this.errorMsg = err instanceof Error ? err.message : '参加に失敗しました。';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-join-code]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        soundManager.playSfx('btn_click');
+        const code = btn.dataset.joinCode || '';
+        try {
+          this.activeRoom = await apiClient.joinOnlineRoomByCode(code);
+          this.activeTab = 'rooms';
+          this.statusMsg = `ルーム「${this.activeRoom.name}」に合流しました！`;
+          this.errorMsg = '';
+          this.render();
+        } catch (err) {
+          this.errorMsg = err instanceof Error ? err.message : '合流に失敗しました。';
+          this.render();
+        }
+      });
+    });
+
+    this.overlay.querySelector('#btn-add-bot')?.addEventListener('click', async () => {
+      if (!this.activeRoom) return;
+      soundManager.playSfx('btn_click');
+      try {
+        this.activeRoom = await apiClient.addBotToRoom(this.activeRoom.id);
+        this.errorMsg = '';
+        this.render();
+      } catch (err) {
+        this.errorMsg = err instanceof Error ? err.message : '追加できません。';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelector('#btn-leave-room')?.addEventListener('click', async () => {
+      soundManager.playSfx('btn_click');
+      if(this.activeRoom) await apiClient.leaveRoom(this.activeRoom.id);
+      this.activeRoom = null;
+      this.matchFinished = false;
+      this.render();
+    });
+
+    this.overlay.querySelector('#btn-start-room-match')?.addEventListener('click', async () => {
+      await this.startRoomMatch();
+    });
+
+    this.overlay.querySelector('#form-add-friend')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const code = this.overlay.querySelector<HTMLInputElement>('#friend-code-inp')?.value || '';
+      try {
+        const added = await apiClient.addFriendByCode(code);
+        this.statusMsg = `${added.displayName} さんをフレンドに追加しました！`;
+        this.errorMsg = '';
+        this.render();
+      } catch (err) {
+        this.errorMsg = err instanceof Error ? err.message : '追加に失敗しました。';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-rk-scope]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        soundManager.playSfx('btn_click');
+        this.rankingScope = btn.dataset.rkScope as RankingScope;
+        this.render();
+      });
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-rk-sort]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        soundManager.playSfx('btn_click');
+        this.rankingSort = btn.dataset.rkSort as RankingSortBy;
+        this.render();
+      });
+    });
+  }
+}

@@ -1,0 +1,500 @@
+import { SEASONAL_EVENTS } from '../../../shared/constants/worldData.js';
+import type {
+  SeasonalEventId,
+  TypingQuestion,
+  UserRole,
+} from '../../../shared/types/index.js';
+import { escapeHtml, hasRolePermission } from '../../../shared/utils/security.js';
+import { soundManager } from '../audio/soundManager.js';
+import { apiClient } from '../services/apiClient.js';
+
+type AdminTab = 'classes' | 'questions' | 'operations';
+
+export interface AdminDashboardCallbacks {
+  onExitToLobby: () => void;
+}
+
+export class AdminDashboardController {
+  private overlay: HTMLElement;
+  private cb: AdminDashboardCallbacks;
+
+  private tab: AdminTab = 'classes';
+  private selectedClassId: string | null = null;
+  private message = '';
+  private errorMsg = '';
+  private reissued: { accountCode: string; newPassword: string } | null = null;
+  private editingQuestionId: string | null = null;
+
+  constructor(overlay: HTMLElement, callbacks: AdminDashboardCallbacks) {
+    this.overlay = overlay;
+    this.cb = callbacks;
+  }
+
+  public open(): void {
+    this.message = '';
+    this.errorMsg = '';
+    this.reissued = null;
+    this.editingQuestionId = null;
+    this.render();
+  }
+
+  public render(): void {
+    const activeUser = apiClient.getActiveUser();
+    const role: UserRole = activeUser?.role ?? 'PLAYER';
+    const isAdminOrOwner = hasRolePermission(role, 'ADMIN');
+
+    if (!hasRolePermission(role, 'TEACHER')) {
+      this.overlay.innerHTML = `
+        <div class="lobby-shell" style="max-width:600px;">
+          <div class="rpg-panel interactive" style="padding:20px; text-align:center;">
+            <h2 style="color:#fb7185; margin-bottom:10px;">⛔ アクセス権限がありません</h2>
+            <p style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">/admin は TEACHER / MODERATOR / ADMIN / OWNER 専用です。</p>
+            <button class="rpg-btn rpg-btn-secondary" id="btn-adm-back">ロビーへ戻る</button>
+          </div>
+        </div>
+      `;
+      this.overlay.querySelector('#btn-adm-back')?.addEventListener('click', async () => this.cb.onExitToLobby());
+      return;
+    }
+
+    this.overlay.innerHTML = `
+      <div class="lobby-shell" style="max-width:1080px;">
+        <header class="rpg-panel top-hud interactive">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <button class="rpg-btn rpg-btn-secondary" id="btn-adm-back" style="min-height:34px; padding:5px 12px; font-size:12px;">◀ ロビーへ戻る</button>
+            <span class="pixel-title" style="font-size:16px; color:#fde047;">🏫 /admin 学校・運営管理ダッシュボード</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span class="hud-stat-pill" style="color:#7dd3fc;">権限: ${escapeHtml(role)}</span>
+            <button class="rpg-btn ${this.tab === 'classes' ? '' : 'rpg-btn-secondary'}" data-adm-tab="classes" style="min-height:34px; font-size:12px;">👩‍🎓 クラス＆生徒</button>
+            <button class="rpg-btn ${this.tab === 'questions' ? '' : 'rpg-btn-secondary'}" data-adm-tab="questions" style="min-height:34px; font-size:12px;">📝 問題バンク</button>
+            <button class="rpg-btn ${this.tab === 'operations' ? '' : 'rpg-btn-secondary'}" data-adm-tab="operations" style="min-height:34px; font-size:12px;">📢 運営・メンテ</button>
+          </div>
+        </header>
+
+        ${this.message ? `<div class="rpg-panel interactive" style="padding:9px 14px; border-color:#34d399; color:#a7f3d0; font-size:13px;">${escapeHtml(this.message)}</div>` : ''}
+        ${this.errorMsg ? `<div class="error-banner interactive">${escapeHtml(this.errorMsg)}</div>` : ''}
+        ${
+          this.reissued
+            ? `
+          <div class="rpg-panel interactive" style="padding:12px 14px; border-color:#fde047;">
+            <div style="font-size:13px; color:#fde047; font-weight:700;">🔑 パスワードを再発行しました（18文字・一度のみ表示）</div>
+            <div style="font-family:monospace; font-size:15px; margin-top:4px; color:#ffffff;">
+              ID: ${escapeHtml(this.reissued.accountCode)} ／ PASS: <strong style="color:#fde047;">${escapeHtml(this.reissued.newPassword)}</strong>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          this.tab === 'classes'
+            ? this.renderClassesTab(isAdminOrOwner)
+            : this.tab === 'questions'
+              ? this.renderQuestionsTab()
+              : this.renderOperationsTab()
+        }
+      </div>
+    `;
+
+    this.bindEvents();
+  }
+
+  private renderClassesTab(isAdminOrOwner: boolean): string {
+    const classes = apiClient.listClasses();
+    if (!this.selectedClassId && classes.length > 0) {
+      this.selectedClassId = classes[0].id;
+    }
+    const members = this.selectedClassId ? apiClient.getClassMembers(this.selectedClassId) : [];
+
+    return `
+      <div style="display:grid; grid-template-columns:1fr 1.45fr; gap:12px;">
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">➕ クラス作成（クラスID自動発行）</h3>
+          <form id="adm-create-class" style="display:flex; flex-direction:column; gap:8px;">
+            <input class="form-input" id="adm-cls-name" placeholder="クラス名（例: 2年B組）" />
+            <input class="form-input" id="adm-cls-school" placeholder="学校名（例: さくら中学校）" />
+            <button type="submit" class="rpg-btn rpg-btn-emerald">クラスIDを発行する</button>
+          </form>
+
+          <h3 style="font-size:15px; color:#fde047; margin:16px 0 8px;">📋 発行済みクラス一覧</h3>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${classes
+              .map(
+                (c) => `
+              <div style="background:rgba(15,23,42,0.85); border:2px solid ${c.id === this.selectedClassId ? '#38bdf8' : '#475569'}; border-radius:6px; padding:9px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <div style="font-weight:700; font-size:13px;">${escapeHtml(c.name)} <span style="color:#fde047; font-family:monospace;">(${escapeHtml(c.classCode)})</span></div>
+                  <div style="font-size:11px; color:#94a3b8;">${escapeHtml(c.schoolName)} ／ 生徒 ${c.memberCount}名 ／ ${c.isActive ? '有効' : '無効'}</div>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  <button class="chip-btn" data-adm-sel-cls="${c.id}">生徒</button>
+                  <button class="chip-btn" data-adm-tog-cls="${c.id}" style="border-color:#fb7185; color:#fecdd3;">${c.isActive ? '無効化' : '有効化'}</button>
+                </div>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">👩‍🎓 生徒アカウント・成長記録・パスワード再発行</h3>
+          <table class="rpg-table">
+            <thead>
+              <tr>
+                <th>生徒 / 状態</th>
+                <th>ID</th>
+                <th>最高/平均速度</th>
+                <th>正確率 / 回数</th>
+                <th>苦手キー</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                members.length > 0
+                  ? members
+                      .map((m) => {
+                        const weakStr = Object.entries(m.weakKeys ?? {})
+                          .sort((a, b) => b[1] - a[1])
+                          .slice(0, 3)
+                          .map(([k]) => k.toUpperCase())
+                          .join(',');
+                        return `
+                      <tr>
+                        <td>
+                          <strong>${escapeHtml(m.displayName)}</strong> (Lv.${m.level})
+                          <div style="font-size:10px; color:${m.isActive !== false ? '#4ade80' : '#fb7185'};">${m.role} / ${m.isActive !== false ? '有効' : '停止中'}</div>
+                        </td>
+                        <td style="font-family:monospace; font-size:11px;">${escapeHtml(m.accountCode)}</td>
+                        <td style="color:#38bdf8;">${m.bestCpm} / ${m.avgCpm ?? 0}</td>
+                        <td style="color:#4ade80;">${m.avgAccuracy}% (${m.totalSessions}回)</td>
+                        <td style="color:#fb7185; font-size:11px;">${weakStr || 'なし'}</td>
+                        <td style="display:flex; gap:4px; flex-wrap:wrap;">
+                          <button class="chip-btn" data-adm-reissue="${m.userId}">PW再発行</button>
+                          <button class="chip-btn" data-adm-tog-user="${m.userId}" style="border-color:#fb7185; color:#fecdd3;">${m.isActive !== false ? '停止' : '復帰'}</button>
+                          ${
+                            isAdminOrOwner
+                              ? `<button class="chip-btn" data-adm-role="${m.userId}" data-cur-role="${m.role}">権限切替</button>`
+                              : ''
+                          }
+                        </td>
+                      </tr>
+                    `;
+                      })
+                      .join('')
+                  : `<tr><td colspan="6" style="color:#94a3b8;">生徒がいません。</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderQuestionsTab(): string {
+    const questions = apiClient.listAllQuestions();
+    const editing = this.editingQuestionId
+      ? questions.find((q) => q.id === this.editingQuestionId) ?? null
+      : null;
+
+    return `
+      <div style="display:grid; grid-template-columns:1fr 1.4fr; gap:12px;">
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">
+            ${editing ? '✏ 問題を編集' : '➕ 新しいタイピング問題を追加'}
+          </h3>
+          <form id="adm-question-form" style="display:flex; flex-direction:column; gap:8px;">
+            <input class="form-input" id="adm-q-display" placeholder="表示文（例: 天空の城をめざせ）" value="${editing ? escapeHtml(editing.display) : ''}" />
+            <input class="form-input" id="adm-q-reading" placeholder="よみがな（ひらがな: てんくうのしろをめざせ）" value="${editing ? escapeHtml(editing.reading) : ''}" />
+            <select class="form-input" id="adm-q-cat">
+              ${(['BASIC', 'RPG', 'SCHOOL', 'PROVERB', 'SEASON'] as const)
+                .map(
+                  (c) => `<option value="${c}" ${editing?.category === c ? 'selected' : ''}>カテゴリ: ${c}</option>`,
+                )
+                .join('')}
+            </select>
+            <select class="form-input" id="adm-q-diff">
+              <option value="1" ${editing?.difficulty === 1 ? 'selected' : ''}>難易度 1（初級）</option>
+              <option value="2" ${!editing || editing.difficulty === 2 ? 'selected' : ''}>難易度 2（中級）</option>
+              <option value="3" ${editing?.difficulty === 3 ? 'selected' : ''}>難易度 3（上級）</option>
+            </select>
+            <div style="display:flex; gap:8px;">
+              <button type="submit" class="rpg-btn rpg-btn-emerald" style="flex:1;">${editing ? '更新を保存' : '問題バンクに追加'}</button>
+              ${editing ? `<button type="button" class="rpg-btn rpg-btn-secondary" id="adm-q-cancel">キャンセル</button>` : ''}
+            </div>
+          </form>
+        </div>
+
+        <div class="rpg-panel interactive" style="padding:14px; max-height:460px; overflow-y:auto;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">📚 登録済み問題一覧（${questions.length}問）</h3>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${questions
+              .map(
+                (q) => `
+              <div style="background:rgba(15,23,42,0.85); border:1px solid #475569; border-radius:6px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <div style="font-weight:700; font-size:13px;">${escapeHtml(q.display)} <span style="font-size:11px; color:#7dd3fc;">[${q.category}/Lv${q.difficulty}]</span></div>
+                  <div style="font-size:11px; color:#94a3b8;">${escapeHtml(q.reading)}</div>
+                </div>
+                <div style="display:flex; gap:4px;">
+                  <button class="chip-btn" data-adm-edit-q="${q.id}">編集</button>
+                  <button class="chip-btn" data-adm-del-q="${q.id}" style="border-color:#fb7185; color:#fecdd3;">削除</button>
+                </div>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderOperationsTab(): string {
+    const announcements = apiClient.listAnnouncements();
+    const maint = apiClient.getMaintenanceState();
+    const activeEvent = apiClient.getActiveEvent();
+
+    return `
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        <div class="rpg-panel interactive" style="padding:14px;">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">📢 お知らせ管理</h3>
+          <form id="adm-notice-form" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+            <input class="form-input" id="adm-n-title" placeholder="お知らせタイトル" />
+            <input class="form-input" id="adm-n-body" placeholder="本文（ロビーに表示されます）" />
+            <select class="form-input" id="adm-n-cat">
+              <option value="INFO">INFO</option>
+              <option value="EVENT">EVENT</option>
+              <option value="UPDATE">UPDATE</option>
+              <option value="MAINTENANCE">MAINTENANCE</option>
+            </select>
+            <button type="submit" class="rpg-btn rpg-btn-sky">お知らせを公開</button>
+          </form>
+
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${announcements
+              .map(
+                (a) => `
+              <div style="background:rgba(15,23,42,0.85); border:1px solid #475569; border-radius:6px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <div style="font-size:12px;"><strong>[${escapeHtml(a.category)}] ${escapeHtml(a.title)}</strong></div>
+                <button class="chip-btn" data-adm-del-ann="${a.id}" style="border-color:#fb7185; color:#fecdd3;">削除</button>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="rpg-panel interactive" style="padding:14px; display:flex; flex-direction:column; gap:14px;">
+          <div>
+            <h3 style="font-size:15px; color:#fde047; margin-bottom:8px;">🛠 メンテナンスモード制御</h3>
+            <form id="adm-maint-form" style="display:flex; flex-direction:column; gap:8px;">
+              <input class="form-input" id="adm-maint-msg" value="${escapeHtml(maint.message)}" />
+              <button type="submit" class="rpg-btn ${maint.enabled ? 'rpg-btn-emerald' : 'rpg-btn-danger'}">
+                ${maint.enabled ? '🟢 メンテナンス解除する' : '🔴 メンテナンス告知を有効化'}
+              </button>
+            </form>
+          </div>
+
+          <div>
+            <h3 style="font-size:15px; color:#fde047; margin-bottom:8px;">🎪 開催中シーズンイベント切替（PHASE 6）</h3>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${SEASONAL_EVENTS.map(
+                (ev) => `
+                <button class="rpg-btn ${ev.id === activeEvent.id ? '' : 'rpg-btn-secondary'}" data-adm-set-evt="${ev.id}" style="justify-content:space-between; font-size:12px;">
+                  <span>${escapeHtml(ev.badge)}：${escapeHtml(ev.title)}</span>
+                  <span>${ev.id === activeEvent.id ? '開催中 ✔' : '切替'}</span>
+                </button>
+              `,
+              ).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindEvents(): void {
+    this.overlay.querySelector('#btn-adm-back')?.addEventListener('click', async () => {
+      soundManager.playSfx('btn_click');
+      this.cb.onExitToLobby();
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-tab]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        soundManager.playSfx('btn_click');
+        this.tab = btn.dataset.admTab as AdminTab;
+        this.errorMsg = '';
+        this.render();
+      });
+    });
+
+    this.overlay.querySelector('#adm-create-class')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const name = this.overlay.querySelector<HTMLInputElement>('#adm-cls-name')?.value || '';
+      const school = this.overlay.querySelector<HTMLInputElement>('#adm-cls-school')?.value || '';
+      try {
+        const created = await apiClient.createClass(name, school);
+        this.selectedClassId = created.id;
+        this.message = `クラス「${created.name}」を作成しました！クラスID: ${created.classCode}`;
+        this.errorMsg = '';
+        this.render();
+      } catch (err) {
+        this.errorMsg = err instanceof Error ? err.message : '作成失敗';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-sel-cls]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        this.selectedClassId = btn.dataset.admSelCls || null;
+        this.render();
+      });
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-tog-cls]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.admTogCls;
+        if (!id) return;
+        const updated = await apiClient.toggleClassActive(id);
+        this.message = `クラス「${updated.name}」を${updated.isActive ? '有効化' : '無効化'}しました。`;
+        this.render();
+      });
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-reissue]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const uid = btn.dataset.admReissue;
+        if (!uid) return;
+        this.reissued = await apiClient.reissueStudentPassword(uid);
+        this.message = `生徒(${this.reissued.accountCode})の18文字パスワードを再発行しました。`;
+        this.render();
+      });
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-tog-user]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const uid = btn.dataset.admTogUser;
+        if (!uid) return;
+        const active = await apiClient.toggleUserActive(uid);
+        this.message = `アカウント状態を「${active ? '有効' : '停止中'}」に変更しました。`;
+        this.render();
+      });
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-role]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const uid = btn.dataset.admRole;
+        const cur = btn.dataset.curRole as UserRole;
+        if (!uid) return;
+        const order: UserRole[] = ['PLAYER', 'TEACHER', 'MODERATOR', 'ADMIN'];
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        try {
+          await apiClient.updateUserRole(uid, next);
+          this.message = `権限を ${next} に変更しました。`;
+          this.render();
+        } catch (err) {
+          this.errorMsg = err instanceof Error ? err.message : '権限変更失敗';
+          this.render();
+        }
+      });
+    });
+
+    this.overlay.querySelector('#adm-question-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const disp = this.overlay.querySelector<HTMLInputElement>('#adm-q-display')?.value || '';
+      const read = this.overlay.querySelector<HTMLInputElement>('#adm-q-reading')?.value || '';
+      const cat = (this.overlay.querySelector<HTMLSelectElement>('#adm-q-cat')?.value || 'RPG') as TypingQuestion['category'];
+      const diff = Number(this.overlay.querySelector<HTMLSelectElement>('#adm-q-diff')?.value || 2) as 1 | 2 | 3;
+      try {
+        if (this.editingQuestionId) {
+          await apiClient.updateQuestion(this.editingQuestionId, disp, read, cat, diff);
+          this.message = '問題を更新しました！';
+          this.editingQuestionId = null;
+        } else {
+          await apiClient.addQuestion(disp, read, cat, diff);
+          this.message = '新しい問題を問題バンクに追加しました！';
+        }
+        this.errorMsg = '';
+        this.render();
+      } catch (err) {
+        this.errorMsg = err instanceof Error ? err.message : '問題保存失敗';
+        this.render();
+      }
+    });
+
+    this.overlay.querySelector('#adm-q-cancel')?.addEventListener('click', async () => {
+      this.editingQuestionId = null;
+      this.render();
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-edit-q]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        this.editingQuestionId = btn.dataset.admEditQ || null;
+        this.render();
+      });
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-del-q]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.admDelQ;
+        if (!id) return;
+        try {
+          await apiClient.deleteQuestion(id);
+          this.message = '問題を削除しました。';
+          this.errorMsg = '';
+          this.render();
+        } catch (err) {
+          this.errorMsg = err instanceof Error ? err.message : '削除失敗';
+          this.render();
+        }
+      });
+    });
+
+    this.overlay.querySelector('#adm-notice-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const title = this.overlay.querySelector<HTMLInputElement>('#adm-n-title')?.value || '';
+      const body = this.overlay.querySelector<HTMLInputElement>('#adm-n-body')?.value || '';
+      const cat = (this.overlay.querySelector<HTMLSelectElement>('#adm-n-cat')?.value || 'INFO') as 'INFO' | 'EVENT' | 'UPDATE' | 'MAINTENANCE';
+      if (!title.trim() || !body.trim()) return;
+      await apiClient.postAnnouncement(title, body, cat);
+      this.message = 'お知らせを公開しました！';
+      this.render();
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-del-ann]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.admDelAnn;
+        if (!id) return;
+        await apiClient.deleteAnnouncement(id);
+        this.message = 'お知らせを削除しました。';
+        this.render();
+      });
+    });
+
+    this.overlay.querySelector('#adm-maint-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      soundManager.playSfx('btn_click');
+      const cur = apiClient.getMaintenanceState();
+      const msg = this.overlay.querySelector<HTMLInputElement>('#adm-maint-msg')?.value || cur.message;
+      const next = await apiClient.setMaintenance(!cur.enabled, msg);
+      this.message = next.enabled ? 'メンテナンス告知を有効化しました。' : 'メンテナンス告知を解除しました。';
+      this.render();
+    });
+
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adm-set-evt]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        soundManager.playSfx('btn_click');
+        const evtId = btn.dataset.admSetEvt as SeasonalEventId;
+        const updated = await apiClient.setActiveSeasonalEvent(evtId);
+        this.message = `開催中イベントを「${updated.title}」に切り替えました！`;
+        this.render();
+      });
+    });
+  }
+}

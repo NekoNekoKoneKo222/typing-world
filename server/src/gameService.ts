@@ -1,0 +1,1184 @@
+import {
+  GAME_MODES,
+  INITIAL_ANNOUNCEMENTS,
+  INITIAL_TYPING_QUESTIONS,
+  expRequiredForLevel,
+} from '../../shared/constants/gameModes.js';
+import {
+  COSMETIC_CATALOG,
+  INITIAL_QUESTS,
+  SEASONAL_EVENTS,
+  TOWN_BUILDINGS,
+  WORLD_AREAS,
+} from '../../shared/constants/worldData.js';
+import type {
+  AnnouncementItem,
+  AuthSession,
+  ClassMemberSummary,
+  ClassRoomInfo,
+  CosmeticItem,
+  EventBannerInfo,
+  FriendEntry,
+  GameCenterResult,
+  GameCenterSubmission,
+  GameModeMeta,
+  LifeActivityId,
+  MaintenanceState,
+  MaterialId,
+  OnlineRoomInfo,
+  PlayerWorldProgress,
+  QuestItem,
+  RankingEntry,
+  RankingScope,
+  RankingSortBy,
+  RegisterWithClassResponse,
+  RoomParticipant,
+  RoomPlayMode,
+  SeasonalEventConfig,
+  SeasonalEventId,
+  TournamentClassStanding,
+  TypingQuestion,
+  TypingSessionSubmission,
+  TypingStatsSummary,
+  UserProfile,
+  UserRole,
+  VerifiedTypingResult,
+  WorldAreaId,
+} from '../../shared/types/index.js';
+import {
+  hasRolePermission,
+  normalizeClassCode,
+  validateDisplayName,
+} from '../../shared/utils/security.js';
+import { randomUUID } from 'node:crypto';
+import { generateSecurePassword, generateAccountCode, generateClassCode, hashPassword, verifyPassword, signSessionToken } from './auth/cryptoAuth.js';
+
+interface StoredUser {
+  userId: string;
+  accountCode: string;
+  passwordHash: string;
+  role: UserRole;
+  isActive: boolean;
+  profile: UserProfile;
+  stats: TypingStatsSummary;
+  joinedAt: string;
+}
+
+interface LocalClassRecord extends ClassRoomInfo {
+  memberIds: string[];
+}
+
+export interface LobbyBootstrapData {
+  profile: UserProfile;
+  stats: TypingStatsSummary;
+  modes: GameModeMeta[];
+  announcements: AnnouncementItem[];
+  eventBanner: EventBannerInfo;
+  activeEvent: SeasonalEventConfig;
+  maintenance: MaintenanceState;
+  rankings: RankingEntry[];
+  onlineCount: number;
+  connectionMode: 'online';
+  worldProgress: PlayerWorldProgress;
+}
+
+function createDefaultWorldProgress(): PlayerWorldProgress {
+  return {
+    clearedAreas: [],
+    defeatedBosses: [],
+    ownedCosmetics: [
+      'student_blue',
+      'slime_mint',
+      'title_beginner',
+      'icon_wizard',
+      'emote_cheer',
+    ],
+    equipped: {
+      skin: 'student_blue',
+      pet: 'slime_mint',
+      title: 'title_beginner',
+      icon: 'icon_wizard',
+      emote: 'emote_cheer',
+    },
+    life: {
+      materials: {
+        wood: 4,
+        herb: 2,
+        iron_ore: 2,
+        crystal: 1,
+        wheat: 3,
+        berry: 2,
+        fish: 2,
+        dragon_scale: 0,
+      },
+      dishesCooked: 0,
+      cropsHarvested: 0,
+      fishCaught: 0,
+      oresMined: 0,
+      townBuildings: {
+        farm_plot: 1,
+        forge_house: 0,
+        harbor_pier: 0,
+        guild_tavern: 0,
+        star_tower: 0,
+      },
+      placedDecorations: [],
+    },
+    quests: INITIAL_QUESTS.map((q) => ({ ...q })),
+    eventPoints: 0,
+    eventBossClears: 0,
+  };
+}
+
+const BOT_NAMES = ['そらまる', 'ことね', 'りく', 'みお', 'はるき', 'ゆい', 'れん', 'あおい'];
+
+export class GameService {
+  private users = new Map<string, StoredUser>();
+  private classes = new Map<string, LocalClassRecord>();
+  private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
+  private questions: TypingQuestion[] = [...INITIAL_TYPING_QUESTIONS];
+  private rooms = new Map<string, OnlineRoomInfo>();
+  private friendsByUser = new Map<string, string[]>();
+  private worldProgressByUser = new Map<string, PlayerWorldProgress>();
+  private activeEventId: SeasonalEventId = 'WORLD_OPENING';
+  private tournamentStandings: TournamentClassStanding[] = [];
+  private maintenance: MaintenanceState = {
+    enabled: false,
+    message: '定期メンテナンスのお知らせ：現在正常に稼働中です。',
+  };
+
+  private activeUserId: string | null = null;
+  private initialized = false;
+
+  private seen = new Map<string, number>();
+  public selectUser(id: string | null): void { this.activeUserId = id; }
+  public touch(id: string): void { this.seen.set(id, Date.now()); }
+  private isOnline(id: string): boolean { return Date.now() - (this.seen.get(id) || 0) < 45000; }
+  public dump(): any {
+    return { users: [...this.users], classes: [...this.classes], announcements: this.announcements,
+      questions: this.questions, friends: [...this.friendsByUser], progress: [...this.worldProgressByUser],
+      event: this.activeEventId, standings: this.tournamentStandings, maintenance: this.maintenance };
+  }
+  public restore(data: any): void {
+    this.users = new Map(data.users); this.classes = new Map(data.classes);
+    this.announcements = data.announcements; this.questions = data.questions;
+    this.friendsByUser = new Map(data.friends); this.worldProgressByUser = new Map(data.progress);
+    this.activeEventId = data.event; this.tournamentStandings = data.standings; this.maintenance = data.maintenance;
+  }
+  public bootstrapOwner(password: string): void {
+    if (this.users.size) return;
+    if (password.length < 18 || password.length > 128) throw new Error('OWNER_PASSWORD must be 18–128 characters');
+    const userId = randomUUID(); const accountCode = 'TW-OWNER-01';
+    this.users.set(userId, { userId, accountCode, passwordHash: hashPassword(password), role: 'OWNER', isActive: true,
+      profile: { userId, accountCode, displayName: 'ワールド管理者', role: 'OWNER', classId: null, className: null, level: 1, exp: 0, nextLevelExp: expRequiredForLevel(1), coins: 150, title: 'はじまりの旅人', avatarSkin: 'student_blue', petId: 'slime_mint', battleMastery: 0, adventureMastery: 0, lifeMastery: 0, partyMastery: 0 },
+      stats: { bestCpm: 0, avgCpm: 0, avgAccuracy: 100, bestCombo: 0, totalSessions: 0, totalPracticeSec: 0, weakKeys: {}, weakWords: {}, bestModeScore: 0 }, joinedAt: new Date().toISOString().slice(0,10) });
+  }
+  public snapshot() {
+    const u = this.getActiveUser(); if (!u || !u.isActive) throw new Error('ログインが必要です。');
+    this.touch(u.userId);
+    const classes = hasRolePermission(u.role, 'TEACHER') ? this.listClasses() : [];
+    return { user: { userId: u.userId, profile: u.profile, stats: u.stats, role: u.role },
+      progress: this.getWorldProgress(), questions: this.questions, event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance,
+      announcements: this.announcements, rankings: Object.fromEntries(['GLOBAL','CLASS'].flatMap(scope => ['CPM','ACCURACY','LEVEL','SCORE'].map(sort => [scope+':'+sort,this.getRankings(scope as RankingScope,sort as RankingSortBy)]))),
+      rooms: this.listPublicRooms(), friends: this.getFriends(), standings: this.getTournamentStandings(), classes,
+      members: Object.fromEntries(classes.map(c=>[c.id,this.getClassMembers(c.id)])),
+      onlineCount: [...this.users.keys()].filter(id=>this.isOnline(id)).length };
+  }
+
+  public getWorldProgress(): PlayerWorldProgress {
+    const uid = this.activeUserId; if (!uid) throw new Error('ログインが必要です。');
+    let prog = this.worldProgressByUser.get(uid);
+    if (!prog) {
+      prog = createDefaultWorldProgress();
+      this.worldProgressByUser.set(uid, prog);
+    }
+    return prog;
+  }
+
+  public getActiveEvent(): SeasonalEventConfig {
+    return SEASONAL_EVENTS.find((e) => e.id === this.activeEventId) || SEASONAL_EVENTS[0];
+  }
+
+  public getEventBanner(): EventBannerInfo {
+    const evt = this.getActiveEvent();
+    return {
+      id: `evt-${evt.id}`,
+      code: evt.code,
+      title: evt.title,
+      subtitle: evt.subtitle,
+      periodLabel: evt.periodLabel,
+      badge: evt.badge,
+    };
+  }
+
+  public getMaintenanceState(): MaintenanceState {
+    return { ...this.maintenance };
+  }
+
+  public async registerWithClass(
+    rawClassCode: string,
+    rawDisplayName: string,
+  ): Promise<RegisterWithClassResponse> {
+    const classCode = normalizeClassCode(rawClassCode);
+    const nameCheck = validateDisplayName(rawDisplayName);
+
+    if (!classCode) {
+      throw new Error('クラスIDを入力してください。');
+    }
+    if (!nameCheck.valid) {
+      throw new Error(nameCheck.error || '表示名が正しくありません。');
+    }
+
+    const cls = Array.from(this.classes.values()).find(
+      (c) => c.classCode.toUpperCase() === classCode,
+    );
+    if (!cls) {
+      throw new Error('指定されたクラスIDが見つかりません。先生に確認してください。');
+    }
+    if (!cls.isActive) {
+      throw new Error('このクラスIDは現在無効化されています。');
+    }
+
+    let accountCode = generateAccountCode();
+    while ([...this.users.values()].some(u=>u.accountCode===accountCode)) accountCode=generateAccountCode();
+    const userId = randomUUID();
+    const generatedPassword = generateSecurePassword();
+
+    const rec: StoredUser = {
+      userId,
+      accountCode,
+      passwordHash: hashPassword(generatedPassword),
+      role: 'PLAYER',
+      isActive: true,
+      profile: {
+        userId,
+        accountCode,
+        displayName: nameCheck.sanitized,
+        role: 'PLAYER',
+        classId: cls.id,
+        className: cls.name,
+        level: 1,
+        exp: 0,
+        nextLevelExp: expRequiredForLevel(1),
+        coins: 150,
+        title: 'はじまりの旅人',
+        avatarSkin: 'student_blue',
+        petId: 'slime_mint',
+        iconId: 'icon_wizard',
+        emoteId: 'emote_cheer',
+        battleMastery: 0,
+        adventureMastery: 0,
+        lifeMastery: 0,
+        partyMastery: 0,
+      },
+      stats: {
+        bestCpm: 0,
+        avgCpm: 0,
+        avgAccuracy: 100,
+        bestCombo: 0,
+        totalSessions: 0,
+        totalPracticeSec: 0,
+        weakKeys: {},
+        weakWords: {},
+        bestModeScore: 0,
+      },
+      joinedAt: new Date().toISOString().slice(0, 10),
+    };
+
+    this.users.set(userId, rec);
+    cls.memberIds.push(userId);
+    cls.memberCount = cls.memberIds.length;
+    this.friendsByUser.set(userId, []);
+    this.activeUserId = userId;
+
+    await this.persistActiveUser();
+
+    return {
+      accountCode,
+      generatedPassword,
+      token: signSessionToken(userId, rec.role),
+      profile: { ...rec.profile },
+      stats: { ...rec.stats },
+    };
+  }
+
+  public async login(accountCode: string, password: string): Promise<AuthSession> {
+    const norm = accountCode.trim().toUpperCase();
+    const found = Array.from(this.users.values()).find(
+      (u) => u.accountCode.toUpperCase() === norm,
+    );
+    if (!found || !found.isActive || !verifyPassword(password, found.passwordHash)) {
+      throw new Error('アカウントIDまたはパスワードが正しくありません。');
+    }
+    this.activeUserId = found.userId;
+    await this.persistActiveUser();
+    return {
+      token: signSessionToken(found.userId, found.role),
+      profile: { ...found.profile },
+      stats: { ...found.stats },
+    };
+  }
+
+  public logout(): void {
+    this.activeUserId = null;
+  }
+
+  public getActiveUser(): StoredUser | null {
+    return this.activeUserId ? this.users.get(this.activeUserId) ?? null : null;
+  }
+
+  public async getLobbyBootstrap(): Promise<LobbyBootstrapData> {
+    const user = this.getActiveUser();
+    if (!user) {
+      throw new Error('ログインが必要です。');
+    }
+    return {
+      profile: { ...user.profile },
+      stats: { ...user.stats, weakKeys: { ...user.stats.weakKeys } },
+      modes: GAME_MODES,
+      announcements: [...this.announcements],
+      eventBanner: this.getEventBanner(),
+      activeEvent: this.getActiveEvent(),
+      maintenance: this.getMaintenanceState(),
+      rankings: this.getRankings('GLOBAL', 'CPM'),
+      onlineCount: [...this.users.keys()].filter(id=>this.isOnline(id)).length,
+      connectionMode: 'online',
+      worldProgress: this.getWorldProgress(),
+    };
+  }
+
+  public getQuestions(mode: string, weakKeys: Record<string, number>): TypingQuestion[] {
+    const pool = [...this.questions];
+    if (mode === 'SENTENCE') {
+      return pool.filter((q) => q.difficulty >= 2).sort(() => Math.random() - 0.5);
+    }
+    if (mode === 'WEAK_POINT') {
+      const topWeak = Object.entries(weakKeys)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([k]) => k);
+      if (topWeak.length > 0) {
+        return pool.sort(() => Math.random() - 0.5);
+      }
+    }
+    return pool.sort(() => Math.random() - 0.5);
+  }
+
+  public listAllQuestions(): TypingQuestion[] {
+    return [...this.questions];
+  }
+
+  public addQuestion(
+    display: string,
+    reading: string,
+    category: TypingQuestion['category'],
+    difficulty: 1 | 2 | 3,
+  ): TypingQuestion {
+    this.requireRole('TEACHER');
+    if (!display.trim() || !reading.trim()) {
+      throw new Error('表示テキストとよみがな（ひらがな）を入力してください。');
+    }
+    const q: TypingQuestion = {
+      id: `q-${Date.now()}`,
+      display: display.trim().slice(0, 48),
+      reading: reading.trim().slice(0, 64),
+      category,
+      difficulty,
+    };
+    this.questions.unshift(q);
+    return q;
+  }
+
+  public updateQuestion(
+    id: string,
+    display: string,
+    reading: string,
+    category: TypingQuestion['category'],
+    difficulty: 1 | 2 | 3,
+  ): TypingQuestion {
+    this.requireRole('TEACHER');
+    const q = this.questions.find((item) => item.id === id);
+    if (!q) throw new Error('問題が見つかりません。');
+    q.display = display.trim().slice(0, 48);
+    q.reading = reading.trim().slice(0, 64);
+    q.category = category;
+    q.difficulty = difficulty;
+    return { ...q };
+  }
+
+  public deleteQuestion(id: string): void {
+    this.requireRole('TEACHER');
+    if (this.questions.length <= 5) {
+      throw new Error('最低5問は残す必要があります。');
+    }
+    this.questions = this.questions.filter((q) => q.id !== id);
+  }
+
+  private applyRewards(
+    user: StoredUser,
+    expGained: number,
+    coinsGained: number,
+    mastery?: { type: 'battle' | 'adventure' | 'life' | 'party'; amount: number },
+  ): boolean {
+    let leveledUp = false;
+    user.profile.exp += expGained;
+    user.profile.coins += coinsGained;
+    if (mastery) {
+      if (mastery.type === 'battle') user.profile.battleMastery += mastery.amount;
+      if (mastery.type === 'adventure') user.profile.adventureMastery += mastery.amount;
+      if (mastery.type === 'life') user.profile.lifeMastery += mastery.amount;
+      if (mastery.type === 'party') user.profile.partyMastery += mastery.amount;
+    }
+    while (user.profile.exp >= user.profile.nextLevelExp) {
+      user.profile.exp -= user.profile.nextLevelExp;
+      user.profile.level += 1;
+      user.profile.nextLevelExp = expRequiredForLevel(user.profile.level);
+      leveledUp = true;
+    }
+    return leveledUp;
+  }
+
+  public advanceQuest(questId: string, amount = 1): void {
+    const prog = this.getWorldProgress();
+    const q = prog.quests.find((item) => item.id === questId);
+    if (q && !q.claimed) {
+      q.currentCount = Math.min(q.targetCount, q.currentCount + amount);
+    }
+  }
+
+  public async claimQuest(questId: string): Promise<{ coins: number; exp: number; leveledUp: boolean }> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const prog = this.getWorldProgress();
+    const q = prog.quests.find((item) => item.id === questId);
+    if (!q) throw new Error('クエストが見つかりません。');
+    if (q.claimed) throw new Error('すでに報酬を受け取り済みです。');
+    if (q.currentCount < q.targetCount) throw new Error('まだ条件を達成していません。');
+    q.claimed = true;
+    const leveledUp = this.applyRewards(user, q.rewardExp, q.rewardCoins);
+    await this.persistActiveUser();
+    return { coins: q.rewardCoins, exp: q.rewardExp, leveledUp };
+  }
+
+  public async submitTrainingSession(
+    sub: TypingSessionSubmission,
+  ): Promise<VerifiedTypingResult> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+
+    const durationMs = Math.max(1000, sub.durationMs);
+    const correct = Math.max(0, sub.correctKeystrokes);
+    const miss = Math.max(0, sub.missKeystrokes);
+    const total = Math.max(1, correct + miss);
+
+    const cpm = Math.round(correct / (durationMs / 60_000));
+    if (cpm > 1200) {
+      throw new Error('不正な入力速度が検出されたためスコアを無効化しました。');
+    }
+
+    const accuracy = Number(((correct / total) * 100).toFixed(1));
+    const missRate = Number(((miss / total) * 100).toFixed(1));
+    const maxCombo = Math.min(correct, sub.maxCombo);
+
+    let rank: 'S' | 'A' | 'B' | 'C' = 'C';
+    if (cpm >= 220 && accuracy >= 95) rank = 'S';
+    else if (cpm >= 150 && accuracy >= 90) rank = 'A';
+    else if (cpm >= 90 && accuracy >= 80) rank = 'B';
+
+    const evt = this.getActiveEvent();
+    const expGained = Math.max(
+      20,
+      Math.round(sub.completedWords * 14 + (accuracy / 100) * 30 + maxCombo * 0.8),
+    );
+    const coinsGained = Math.round(
+      Math.max(12, Math.round(sub.completedWords * 8 + (rank === 'S' ? 40 : 20))) *
+        evt.coinMultiplier,
+    );
+
+    const leveledUp = this.applyRewards(user, expGained, coinsGained);
+
+    const prev = user.stats.totalSessions;
+    user.stats.totalSessions += 1;
+    user.stats.totalPracticeSec += Math.round(durationMs / 1000);
+    user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
+    user.stats.bestCombo = Math.max(user.stats.bestCombo, maxCombo);
+    user.stats.avgCpm = Number(((user.stats.avgCpm * prev + cpm) / user.stats.totalSessions).toFixed(1));
+    user.stats.avgAccuracy = Number(
+      ((user.stats.avgAccuracy * prev + accuracy) / user.stats.totalSessions).toFixed(1),
+    );
+    for (const [k, cnt] of Object.entries(sub.weakKeys)) {
+      user.stats.weakKeys[k] = (user.stats.weakKeys[k] ?? 0) + cnt;
+    }
+
+    this.advanceQuest('qst-daily-1', 1);
+    await this.persistActiveUser();
+
+    return {
+      id: `rec-${Date.now()}`,
+      mode: sub.mode,
+      cpm,
+      accuracy,
+      missRate,
+      maxCombo,
+      completedWords: sub.completedWords,
+      durationMs,
+      expGained,
+      coinsGained,
+      leveledUp,
+      newLevel: user.profile.level,
+      rank,
+      verified: true,
+      profile: { ...user.profile },
+      stats: { ...user.stats, weakKeys: { ...user.stats.weakKeys } },
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  public async submitGameCenterSession(
+    sub: GameCenterSubmission,
+  ): Promise<GameCenterResult> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+
+    const durationMs = Math.max(1000, sub.durationMs);
+    const correct = Math.max(0, sub.correctKeystrokes);
+    const miss = Math.max(0, sub.missKeystrokes);
+    const total = Math.max(1, correct + miss);
+
+    const cpm = Math.min(1200, Math.round(correct / (durationMs / 60_000)));
+    const accuracy = Number(((correct / total) * 100).toFixed(1));
+    const maxCombo = Math.min(correct, sub.maxCombo);
+    const mult = sub.rewardMultiplier ?? 1.0;
+
+    let rank: 'S' | 'A' | 'B' | 'C' = 'C';
+    if (sub.won && cpm >= 200 && accuracy >= 94) rank = 'S';
+    else if (sub.won && cpm >= 130 && accuracy >= 88) rank = 'A';
+    else if (sub.won || (cpm >= 90 && accuracy >= 80)) rank = 'B';
+
+    const winBonus = sub.won ? 45 : 15;
+    const expGained = Math.max(
+      25,
+      Math.round((sub.completedWords * 16 + winBonus + (accuracy / 100) * 25 + maxCombo * 0.8) * mult),
+    );
+    const coinsGained = Math.max(
+      20,
+      Math.round((sub.completedWords * 10 + (sub.won ? 40 : 12) + (rank === 'S' ? 40 : 15)) * mult),
+    );
+    const masteryType: 'battle' | 'party' =
+      sub.mode === 'BATTLE' || sub.mode === 'SURVIVAL' ? 'battle' : 'party';
+    const masteryGained = sub.won ? (rank === 'S' ? 3 : 2) : 1;
+
+    const leveledUp = this.applyRewards(user, expGained, coinsGained, {
+      type: masteryType,
+      amount: masteryGained,
+    });
+
+    const prev = user.stats.totalSessions;
+    user.stats.totalSessions += 1;
+    user.stats.totalPracticeSec += Math.round(durationMs / 1000);
+    user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
+    user.stats.bestCombo = Math.max(user.stats.bestCombo, maxCombo);
+    user.stats.bestModeScore = Math.max(user.stats.bestModeScore ?? 0, sub.score);
+    user.stats.avgCpm = Number(((user.stats.avgCpm * prev + cpm) / user.stats.totalSessions).toFixed(1));
+    user.stats.avgAccuracy = Number(
+      ((user.stats.avgAccuracy * prev + accuracy) / user.stats.totalSessions).toFixed(1),
+    );
+    for (const [k, cnt] of Object.entries(sub.weakKeys)) {
+      user.stats.weakKeys[k] = (user.stats.weakKeys[k] ?? 0) + cnt;
+    }
+
+    this.advanceQuest('qst-daily-1', 1);
+    await this.persistActiveUser();
+
+    return {
+      id: `gc-${Date.now()}`,
+      mode: sub.mode,
+      won: sub.won,
+      score: sub.score,
+      cpm,
+      accuracy,
+      maxCombo,
+      completedWords: sub.completedWords,
+      durationMs,
+      expGained,
+      coinsGained,
+      masteryType,
+      masteryGained,
+      leveledUp,
+      newLevel: user.profile.level,
+      rank,
+      detailLabel: sub.detailLabel,
+      profile: { ...user.profile },
+      stats: { ...user.stats, weakKeys: { ...user.stats.weakKeys } },
+    };
+  }
+
+  // ==================== PHASE 3: RANKINGS, ROOMS & FRIENDS ====================
+  public getRankings(
+    scope: RankingScope = 'GLOBAL',
+    sortBy: RankingSortBy = 'CPM',
+  ): RankingEntry[] {
+    const active = this.getActiveUser();
+    let list = Array.from(this.users.values()).filter((u) => u.isActive && u.stats.bestCpm > 0);
+    if (scope === 'CLASS' && active?.profile.classId) {
+      list = list.filter((u) => u.profile.classId === active.profile.classId);
+    }
+
+    list.sort((a, b) => {
+      if (sortBy === 'ACCURACY') return b.stats.avgAccuracy - a.stats.avgAccuracy;
+      if (sortBy === 'LEVEL') return b.profile.level - a.profile.level || b.stats.bestCpm - a.stats.bestCpm;
+      if (sortBy === 'SCORE') return (b.stats.bestModeScore ?? 0) - (a.stats.bestModeScore ?? 0);
+      return b.stats.bestCpm - a.stats.bestCpm;
+    });
+
+    return list.slice(0, 20).map((u, idx) => ({
+      rank: idx + 1,
+      userId: u.userId,
+      displayName: u.profile.displayName,
+      classId: u.profile.classId,
+      className: u.profile.className ?? 'フリー',
+      level: u.profile.level,
+      bestCpm: u.stats.bestCpm,
+      avgAccuracy: u.stats.avgAccuracy,
+      bestModeScore: u.stats.bestModeScore ?? u.stats.bestCpm * 10,
+      title: u.profile.title,
+    }));
+  }
+
+  public listPublicRooms(): OnlineRoomInfo[] {
+    return Array.from(this.rooms.values()).filter((r) => r.isPublic && r.status!=='PLAYING' && this.isOnline(r.hostId));
+  }
+
+  public createOnlineRoom(
+    name: string,
+    playMode: RoomPlayMode,
+    isPublic: boolean,
+    maxPlayers = 8,
+  ): OnlineRoomInfo {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    if(!['VERSUS_RACE','COOP_BOSS','PARTY_BOMB'].includes(playMode))throw Error('不明な対戦モード');
+    let code=randomUUID().replace(/-/g,'').slice(0,8).toUpperCase();
+    while([...this.rooms.values()].some(r=>r.roomCode===code))code=randomUUID().replace(/-/g,'').slice(0,8).toUpperCase();
+    const clampedMax = Math.max(2, Math.min(8, maxPlayers));
+    const room: OnlineRoomInfo = {
+      id: `room-${randomUUID()}`,
+      roomCode: code,
+      name: name.trim().slice(0, 24) || `${user.profile.displayName}のルーム`,
+      isPublic,
+      playMode,
+      maxPlayers: clampedMax,
+      status: 'WAITING',
+      hostId: user.userId,
+      participants: [
+        {
+          id: user.userId,
+          displayName: user.profile.displayName,
+          level: user.profile.level,
+          isBot: false,
+          isHost: true,
+          ready: true,
+          progress: 0,
+          score: 0,
+          cpm: 0,
+          avatarSkin: user.profile.avatarSkin,
+        },
+      ],
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    this.rooms.set(room.id, room);
+    return room;
+  }
+
+  public joinOnlineRoomByCode(code: string): OnlineRoomInfo {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const norm = code.trim().toUpperCase();
+    const room = Array.from(this.rooms.values()).find((r) => r.roomCode === norm);
+    if (!room) {
+      throw new Error(`ルームコード「${norm}」が見つかりません。`);
+    }
+    if (room.status === 'PLAYING') throw new Error('試合中です。');
+    if (!room.participants.some((p) => p.id === user.userId)) {
+      if (room.participants.length >= room.maxPlayers) {
+        throw new Error('このルームは満員です（最大8名）。');
+      }
+      room.participants.push({
+        id: user.userId,
+        displayName: user.profile.displayName,
+        level: user.profile.level,
+        isBot: false,
+        isHost: false,
+        ready: true,
+        progress: 0,
+        score: 0,
+        cpm: 0,
+        avatarSkin: user.profile.avatarSkin,
+      });
+    }
+    return room;
+  }
+
+  public addBotToRoom(roomId: string): OnlineRoomInfo {
+    const room = this.roomInfo(roomId);
+    if (room.hostId !== this.activeUserId || room.status==='PLAYING') throw new Error('ホストのみ待機中に追加できます。');
+    if (!room) throw new Error('ルームが見つかりません。');
+    if (room.participants.length >= room.maxPlayers) {
+      throw new Error(`最大人数（${room.maxPlayers}名）に達しています。`);
+    }
+    const existingNames = new Set(room.participants.map((p) => p.displayName));
+    const botName =
+      BOT_NAMES.find((n) => !existingNames.has(n)) || `ボット${room.participants.length + 1}`;
+    const bot: RoomParticipant = {
+      id: `bot-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      displayName: `${botName}(BOT)`,
+      level: 3 + Math.floor(Math.random() * 9),
+      isBot: true,
+      isHost: false,
+      ready: true,
+      progress: 0,
+      score: 0,
+      cpm: 145 + Math.floor(Math.random() * 120),
+      avatarSkin: 'student_blue',
+    };
+    room.participants.push(bot);
+    return room;
+  }
+
+  public getFriends(): FriendEntry[] {
+    const user = this.getActiveUser();
+    if (!user) return [];
+    const ids = this.friendsByUser.get(user.userId) ?? [];
+    const result: FriendEntry[] = [];
+    for (let idx = 0; idx < ids.length; idx++) {
+      const u = this.users.get(ids[idx]);
+      if (!u) continue;
+      result.push({
+        userId: u.userId,
+        accountCode: u.accountCode,
+        displayName: u.profile.displayName,
+        level: u.profile.level,
+        title: u.profile.title,
+        status: this.isOnline(u.userId) ? 'ONLINE' : 'OFFLINE',
+        bestCpm: u.stats.bestCpm,
+        roomCode: null,
+      });
+    }
+    return result;
+  }
+
+  public addFriendByCode(accountCode: string): FriendEntry {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const norm = accountCode.trim().toUpperCase();
+    const target = Array.from(this.users.values()).find(
+      (u) => u.accountCode.toUpperCase() === norm && u.userId !== user.userId,
+    );
+    if (!target) {
+      throw new Error('指定されたアカウントIDのプレイヤーが見つかりません。（例: TW-200001）');
+    }
+    const list = this.friendsByUser.get(user.userId) ?? [];
+    if (!list.includes(target.userId)) {
+      list.push(target.userId);
+      this.friendsByUser.set(user.userId, list);
+    }
+    return {
+      userId: target.userId,
+      accountCode: target.accountCode,
+      displayName: target.profile.displayName,
+      level: target.profile.level,
+      title: target.profile.title,
+      status: this.isOnline(target.userId) ? 'ONLINE' : 'OFFLINE',
+      bestCpm: target.stats.bestCpm,
+      roomCode: null,
+    };
+  }
+
+  // ==================== PHASE 4: ADVENTURE, LIFE, COLLECTION ====================
+  public async completeAdventureEncounter(
+    areaId: WorldAreaId,
+    isBoss: boolean,
+    cpm: number,
+    accuracy: number,
+  ): Promise<{
+    coins: number;
+    exp: number;
+    materialId: MaterialId;
+    materialQty: number;
+    leveledUp: boolean;
+  }> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const area = WORLD_AREAS.find((a) => a.id === areaId); if(!area) throw new Error('不明なエリア');
+    const prog = this.getWorldProgress();
+
+    const mult = isBoss ? 1.6 : 1.0;
+    const coins = Math.round(area.rewardCoins * mult);
+    const exp = Math.round(area.rewardExp * mult);
+    const materialQty = isBoss ? 3 : 2;
+
+    if (!prog.clearedAreas.includes(areaId)) {
+      prog.clearedAreas.push(areaId);
+    }
+    if (isBoss && !prog.defeatedBosses.includes(areaId)) {
+      prog.defeatedBosses.push(areaId);
+    }
+    prog.life.materials[area.dropMaterial] =
+      (prog.life.materials[area.dropMaterial] ?? 0) + materialQty;
+
+    const leveledUp = this.applyRewards(user, exp, coins, {
+      type: 'adventure',
+      amount: isBoss ? 3 : 1,
+    });
+    user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
+    user.stats.totalSessions += 1;
+    void accuracy;
+
+    this.advanceQuest('qst-weekly-1', 1);
+    if (areaId === 'START_TOWN' && isBoss) {
+      this.advanceQuest('qst-story-1', 1);
+    }
+    await this.persistActiveUser();
+    return { coins, exp, materialId: area.dropMaterial, materialQty, leveledUp };
+  }
+
+  public async completeLifeActivity(
+    activity: Exclude<LifeActivityId, 'BUILDING'>,
+    completedWords: number,
+    cpm: number,
+  ): Promise<{
+    coins: number;
+    exp: number;
+    gainedMaterial: MaterialId;
+    gainedQty: number;
+    leveledUp: boolean;
+  }> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const prog = this.getWorldProgress();
+    const starBonus = 1 + (prog.life.townBuildings.star_tower ?? 0) * 0.15;
+
+    let gainedMaterial: MaterialId = 'wheat';
+    let gainedQty = Math.max(2, completedWords);
+    let coins = Math.round(35 + completedWords * 12);
+    let exp = Math.round((30 + completedWords * 10) * starBonus);
+
+    if (activity === 'FARMING') {
+      gainedMaterial = Math.random() > 0.4 ? 'wheat' : 'berry';
+      gainedQty += prog.life.townBuildings.farm_plot ?? 0;
+      prog.life.cropsHarvested += gainedQty;
+    } else if (activity === 'MINING') {
+      gainedMaterial = Math.random() > 0.35 ? 'iron_ore' : 'crystal';
+      prog.life.oresMined += gainedQty;
+    } else if (activity === 'FISHING') {
+      gainedMaterial = 'fish';
+      prog.life.fishCaught += gainedQty;
+    } else if (activity === 'COOKING') {
+      gainedMaterial = 'berry';
+      gainedQty = 1;
+      const tavernBonus = 1 + (prog.life.townBuildings.guild_tavern ?? 0) * 0.2;
+      coins = Math.round((65 + completedWords * 18) * tavernBonus);
+      prog.life.dishesCooked += 1;
+    }
+
+    prog.life.materials[gainedMaterial] = (prog.life.materials[gainedMaterial] ?? 0) + gainedQty;
+    const leveledUp = this.applyRewards(user, exp, coins, { type: 'life', amount: 2 });
+    user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
+    this.advanceQuest('qst-daily-2', 1);
+    await this.persistActiveUser();
+    return { coins, exp, gainedMaterial, gainedQty, leveledUp };
+  }
+
+  public async upgradeTownBuilding(buildingId: string): Promise<{ newLevel: number }> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const b = TOWN_BUILDINGS.find((item) => item.id === buildingId);
+    if (!b) throw new Error('施設が見つかりません。');
+    const prog = this.getWorldProgress();
+    const curLv = prog.life.townBuildings[buildingId] ?? 0;
+    if (curLv >= 5) throw new Error('すでに最大レベル（Lv.5）です！');
+
+    const matNeed = b.costQty + curLv * 2;
+    const coinNeed = b.costCoins + curLv * 50;
+    const haveMat = prog.life.materials[b.costMaterial] ?? 0;
+    if (haveMat < matNeed) {
+      throw new Error(`素材が不足しています（必要: ${matNeed}個 / 所持: ${haveMat}個）。`);
+    }
+    if (user.profile.coins < coinNeed) {
+      throw new Error(`コインが不足しています（必要: ${coinNeed}🪙）。`);
+    }
+
+    prog.life.materials[b.costMaterial] = haveMat - matNeed;
+    user.profile.coins -= coinNeed;
+    prog.life.townBuildings[buildingId] = curLv + 1;
+    this.applyRewards(user, 60, 0, { type: 'life', amount: 3 });
+    await this.persistActiveUser();
+    return { newLevel: curLv + 1 };
+  }
+
+  public async buyOrEquipCosmetic(itemId: string): Promise<{ action: 'bought' | 'equipped'; item: CosmeticItem }> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const item = COSMETIC_CATALOG.find((c) => c.id === itemId);
+    if (!item) throw new Error('アイテムが見つかりません。');
+    const prog = this.getWorldProgress();
+
+    let action: 'bought' | 'equipped' = 'equipped';
+    if (!prog.ownedCosmetics.includes(item.id)) {
+      if (user.profile.coins < item.priceCoins) {
+        throw new Error(`コインが足りません（必要: ${item.priceCoins}🪙）。`);
+      }
+      user.profile.coins -= item.priceCoins;
+      prog.ownedCosmetics.push(item.id);
+      action = 'bought';
+    }
+
+    if (item.category === 'SKIN') {
+      prog.equipped.skin = item.id;
+      user.profile.avatarSkin = item.id;
+    } else if (item.category === 'PET') {
+      prog.equipped.pet = item.id;
+      user.profile.petId = item.id;
+    } else if (item.category === 'TITLE') {
+      prog.equipped.title = item.id;
+      user.profile.title = item.nameJa;
+    } else if (item.category === 'ICON') {
+      prog.equipped.icon = item.id;
+      user.profile.iconId = item.id;
+    } else if (item.category === 'EMOTE') {
+      prog.equipped.emote = item.id;
+      user.profile.emoteId = item.id;
+    } else if (item.category === 'DECOR') {
+      if (!prog.life.placedDecorations.includes(item.id)) {
+        prog.life.placedDecorations.push(item.id);
+      }
+    }
+
+    await this.persistActiveUser();
+    return { action, item };
+  }
+
+  // ==================== PHASE 6: PARTY & LIVE EVENTS ====================
+  public getTournamentStandings(): TournamentClassStanding[] {
+    return [...this.tournamentStandings]
+      .sort((a, b) => b.totalPoints - a.totalPoints)
+      .map((t, idx) => ({ ...t, rank: idx + 1 }));
+  }
+
+  public async submitPartyOrEventSession(params: {
+    label: string;
+    score: number;
+    cpm: number;
+    accuracy: number;
+    won: boolean;
+    isEvent?: boolean;
+    isOnlineRoom?: boolean;
+  }): Promise<{ coins: number; exp: number; eventPoints: number; leveledUp: boolean }> {
+    const user = this.getActiveUser();
+    if (!user) throw new Error('ログインが必要です。');
+    const evt = this.getActiveEvent();
+    const prog = this.getWorldProgress();
+
+    const baseCoins = params.won ? 90 : 35;
+    const coins = Math.round((baseCoins + Math.floor(params.score / 40)) * evt.coinMultiplier);
+    const exp = Math.round((params.won ? 85 : 40) + Math.floor(params.score / 30));
+    const eventPoints = params.isEvent ? Math.max(50, Math.round(params.score / 5)) : 0;
+
+    if (params.isEvent) {
+      prog.eventPoints += eventPoints;
+      if (params.won) prog.eventBossClears += 1;
+      const myClass = this.tournamentStandings.find((t) => t.classId === user.profile.classId);
+      if (myClass) {
+        myClass.totalPoints += eventPoints;
+      }
+    }
+
+    const leveledUp = this.applyRewards(user, exp, coins, {
+      type: 'party',
+      amount: params.won ? 3 : 1,
+    });
+    user.stats.bestCpm = Math.max(user.stats.bestCpm, params.cpm);
+    user.stats.bestModeScore = Math.max(user.stats.bestModeScore ?? 0, params.score);
+    user.stats.totalSessions += 1;
+
+    this.advanceQuest('qst-weekly-2', 1);
+    await this.persistActiveUser();
+    return { coins, exp, eventPoints, leveledUp };
+  }
+
+  // ==================== PHASE 5: ADMIN / SCHOOL SYSTEM ====================
+  public listClasses(): ClassRoomInfo[] {
+    this.requireRole('TEACHER');
+    return Array.from(this.classes.values()).filter(c=>this.canManageClass(c)).map(({ memberIds: _m, ...rest }) => rest);
+  }
+
+  public createClass(name: string, schoolName: string): ClassRoomInfo {
+    const actor = this.requireRole('TEACHER');
+    const check = validateDisplayName(name);
+    if (!check.valid) {
+      throw new Error('クラス名は2〜16文字（HTMLタグ禁止）で入力してください。');
+    }
+    let code = generateClassCode();
+    while ([...this.classes.values()].some(c=>c.classCode===code)) code=generateClassCode();
+
+    const cls: LocalClassRecord = {
+      id: `cls-${randomUUID()}`,
+      classCode: code,
+      name: check.sanitized,
+      schoolName: schoolName.trim().slice(0, 32) || 'タイピング学園',
+      teacherId: actor.userId,
+      teacherName: actor.profile.displayName,
+      isActive: true,
+      memberCount: 0,
+      createdAt: new Date().toISOString().slice(0, 10),
+      memberIds: [],
+    };
+    this.classes.set(cls.id, cls);
+    this.tournamentStandings.push({rank:0,classId:cls.id,className:cls.name,schoolName:cls.schoolName,totalPoints:0,avgCpm:0,participants:0});
+    const { memberIds: _m, ...info } = cls;
+    return info;
+  }
+
+  public toggleClassActive(classId: string): ClassRoomInfo {
+    this.requireRole('TEACHER');
+    const cls = this.classes.get(classId);
+    if (!cls || !this.canManageClass(cls)) throw new Error('クラスが見つからないか権限がありません。');
+    cls.isActive = !cls.isActive;
+    const { memberIds: _m, ...info } = cls;
+    return info;
+  }
+
+  public getClassMembers(classId: string): ClassMemberSummary[] {
+    this.requireRole('TEACHER');
+    const cls = this.classes.get(classId);
+    if (!cls || !this.canManageClass(cls)) return [];
+    return cls.memberIds
+      .map((id) => this.users.get(id))
+      .filter((u): u is StoredUser => Boolean(u))
+      .map((u) => ({
+        userId: u.userId,
+        accountCode: u.accountCode,
+        displayName: u.profile.displayName,
+        role: u.role,
+        isActive: u.isActive,
+        level: u.profile.level,
+        bestCpm: u.stats.bestCpm,
+        avgCpm: u.stats.avgCpm,
+        avgAccuracy: u.stats.avgAccuracy,
+        totalSessions: u.stats.totalSessions,
+        totalPracticeSec: u.stats.totalPracticeSec,
+        weakKeys: { ...u.stats.weakKeys },
+        joinedAt: u.joinedAt,
+      }));
+  }
+
+  public toggleUserActive(targetUserId: string): boolean {
+    this.requireRole('TEACHER');
+    const u = this.users.get(targetUserId);
+    if (!u || !this.canManageUser(u)) throw new Error('対象ユーザーの管理権限がありません。');
+    u.isActive = !u.isActive;
+    return u.isActive;
+  }
+
+  public updateUserRole(targetUserId: string, newRole: UserRole): UserRole {
+    const actor = this.requireRole('ADMIN');
+    if (!['PLAYER','TEACHER','MODERATOR','ADMIN'].includes(newRole) || !hasRolePermission(actor.role, newRole) || actor.role === newRole) throw new Error('権限を付与できません。');
+    const u = this.users.get(targetUserId);
+    if (!u || !this.canManageUser(u)) throw new Error('対象ユーザーの管理権限がありません。');
+    u.role = newRole;
+    u.profile.role = newRole;
+    return newRole;
+  }
+
+  public reissueStudentPassword(targetUserId: string): {
+    accountCode: string;
+    newPassword: string;
+  } {
+    this.requireRole('TEACHER');
+    const u = this.users.get(targetUserId);
+    if (!u || !this.canManageUser(u)) throw new Error('対象生徒の管理権限がありません。');
+    const newPassword = generateSecurePassword();
+    u.passwordHash = hashPassword(newPassword);
+    return { accountCode: u.accountCode, newPassword };
+  }
+
+  public listAnnouncements(): AnnouncementItem[] {
+    return [...this.announcements];
+  }
+
+  public postAnnouncement(
+    title: string,
+    body: string,
+    category: AnnouncementItem['category'],
+  ): AnnouncementItem {
+    this.requireRole('MODERATOR');
+    const item: AnnouncementItem = {
+      id: `ann-${Date.now()}`,
+      title: title.trim().slice(0, 50),
+      body: body.trim().slice(0, 200),
+      category,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    this.announcements.unshift(item);
+    return item;
+  }
+
+  public deleteAnnouncement(id: string): void {
+    this.requireRole('MODERATOR');
+    this.announcements = this.announcements.filter((a) => a.id !== id);
+  }
+
+  public setMaintenance(enabled: boolean, message: string): MaintenanceState {
+    this.requireRole('ADMIN');
+    this.maintenance = {
+      enabled,
+      message: message.trim().slice(0, 160) || '現在メンテナンスモードです。',
+    };
+    return { ...this.maintenance };
+  }
+
+  public setActiveSeasonalEvent(eventId: SeasonalEventId): SeasonalEventConfig {
+    this.requireRole('ADMIN');
+    if(!SEASONAL_EVENTS.some(e=>e.id===eventId)) throw new Error('不明なイベント');
+    this.activeEventId = eventId;
+    return this.getActiveEvent();
+  }
+
+  private requireRole(minRole: UserRole): StoredUser {
+    const user = this.getActiveUser();
+    if (!user || !user.isActive || !hasRolePermission(user.role, minRole)) {
+      throw new Error('この操作には先生または管理者権限が必要です。');
+    }
+    return user;
+  }
+
+  private canManageClass(c: LocalClassRecord): boolean {
+    const u=this.getActiveUser(); return !!u && (hasRolePermission(u.role,'ADMIN') || c.teacherId===u.userId);
+  }
+  private canManageUser(target: StoredUser): boolean {
+    const u=this.getActiveUser(); if(!u || u.userId===target.userId || hasRolePermission(target.role,u.role)) return false;
+    return hasRolePermission(u.role,'ADMIN') || (target.role==='PLAYER' && [...this.classes.values()].some(c=>c.teacherId===u.userId && c.memberIds.includes(target.userId)));
+  }
+  private async persistActiveUser(): Promise<void> { /* persisted atomically by server after RPC */ }
+  public roomInfo(id:string): OnlineRoomInfo {
+    const room=this.rooms.get(id); if(!room || !room.participants.some(p=>p.id===this.activeUserId)) throw new Error('ルームに参加していません。');
+    if(room.status==='PLAYING' && room.matchStartedAt && Date.now()-room.matchStartedAt>=45000){room.status='FINISHED';room.winnerId=[...room.participants].sort((a,b)=>b.progress-a.progress||b.score-a.score)[0]?.id;}
+    return room;
+  }
+  public leaveRoom(id:string): void { const r=this.roomInfo(id); r.participants=r.participants.filter(p=>p.id!==this.activeUserId); const host=r.participants.find(p=>!p.isBot); if(!host){this.rooms.delete(id);return;} if(r.hostId===this.activeUserId){r.hostId=host.id;host.isHost=true;} }
+  public startRoom(id:string): OnlineRoomInfo {
+    const r=this.roomInfo(id); if(r.hostId!==this.activeUserId) throw new Error('ホストのみ開始できます。'); if(r.status==='PLAYING') return r;
+    const humans=r.participants.filter(p=>!p.isBot);
+    if(humans.length>1 && r.playMode!=='VERSUS_RACE') throw new Error('複数人での同時対戦はレースのみ対応しています。');
+    if(humans.length>1)r.participants=humans;else if(r.participants.length<2)this.addBotToRoom(id);
+    r.participants.forEach(p=>{p.progress=0;p.score=0;if(!p.isBot)p.cpm=0;});
+    r.matchStartedAt=Date.now();r.matchQuestions=this.getQuestions('WORD',{});delete r.winnerId;r.status='PLAYING';return r;
+  }
+  public updateRoomProgress(id:string,progress:number,score:number,cpm:number): OnlineRoomInfo {
+    const r=this.roomInfo(id);if(r.status!=='PLAYING')return r;
+    if(![progress,score,cpm].every(Number.isFinite)||progress<0||progress>100||score<0||score>50000||cpm<0||cpm>1200)throw Error('不正な進行データ');
+    const p=r.participants.find(p=>p.id===this.activeUserId)!;p.progress=Math.max(p.progress,progress);p.score=Math.max(p.score,score);p.cpm=cpm;
+    if(progress===100 && r.participants.filter(p=>!p.isBot).length>1){r.status='FINISHED';r.winnerId=p.id;}return r;
+  }
+  public finishRoom(id:string): void {const r=this.roomInfo(id); if(r.hostId===this.activeUserId && r.participants.filter(p=>!p.isBot).length===1)r.status='FINISHED';}
+}

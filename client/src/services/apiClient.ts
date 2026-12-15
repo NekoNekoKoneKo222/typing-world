@@ -1,0 +1,117 @@
+import {
+  GAME_MODES,
+  INITIAL_ANNOUNCEMENTS,
+  INITIAL_TYPING_QUESTIONS,
+  expRequiredForLevel,
+} from '../../../shared/constants/gameModes.js';
+import {
+  COSMETIC_CATALOG,
+  INITIAL_QUESTS,
+  SEASONAL_EVENTS,
+  TOWN_BUILDINGS,
+  WORLD_AREAS,
+} from '../../../shared/constants/worldData.js';
+import type {
+  AnnouncementItem,
+  AuthSession,
+  ClassMemberSummary,
+  ClassRoomInfo,
+  CosmeticItem,
+  EventBannerInfo,
+  FriendEntry,
+  GameCenterResult,
+  GameCenterSubmission,
+  GameModeMeta,
+  LifeActivityId,
+  MaintenanceState,
+  MaterialId,
+  OnlineRoomInfo,
+  PlayerWorldProgress,
+  QuestItem,
+  RankingEntry,
+  RankingScope,
+  RankingSortBy,
+  RegisterWithClassResponse,
+  RoomParticipant,
+  RoomPlayMode,
+  SeasonalEventConfig,
+  SeasonalEventId,
+  TournamentClassStanding,
+  TypingQuestion,
+  TypingSessionSubmission,
+  TypingStatsSummary,
+  UserProfile,
+  UserRole,
+  VerifiedTypingResult,
+  WorldAreaId,
+} from '../../../shared/types/index.js';
+import {
+  hasRolePermission,
+  normalizeClassCode,
+  validateDisplayName,
+} from '../../../shared/utils/security.js';
+import type { GameService } from '../../../server/src/gameService.js';
+export type { LobbyBootstrapData } from '../../../server/src/gameService.js';
+
+
+class ApiClient {
+  private token = '';
+  private data: any = null;
+  private async call(method:string,args:unknown[]=[]): Promise<any> {
+    const response=await fetch('/api/game',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+this.token},body:JSON.stringify({method,args})});
+    let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) throw new Error(payload.error || 'サーバーとの通信に失敗しました。');
+    if(payload.snapshot) this.data=payload.snapshot;
+    if(payload.result?.token) this.token=payload.result.token;
+    return payload.result;
+  }
+  async init() { /* no local account or demo state */ }
+  async login(...args:Parameters<GameService['login']>):Promise<Awaited<ReturnType<GameService['login']>>> {return this.call('login',args);}
+  async registerWithClass(...args:Parameters<GameService['registerWithClass']>):Promise<Awaited<ReturnType<GameService['registerWithClass']>>> {return this.call('registerWithClass',args);}
+  logout(){this.token='';this.data=null;}
+  async refresh(){if(this.token)await this.call('snapshot');}
+  async getLobbyBootstrap():Promise<import('../../../server/src/gameService.js').LobbyBootstrapData>{await this.refresh();const d=this.data;return {profile:d.user.profile,stats:d.user.stats,modes:GAME_MODES,announcements:d.announcements,eventBanner:d.banner,activeEvent:d.event,maintenance:d.maintenance,rankings:this.getRankings(),onlineCount:d.onlineCount,connectionMode:'online',worldProgress:d.progress};}
+  getActiveUser(): {userId:string;profile:UserProfile;stats:TypingStatsSummary;role:UserRole}|null {return this.data?.user??null;}
+  getWorldProgress():PlayerWorldProgress{return this.data.progress;}
+  getActiveEvent():SeasonalEventConfig{return this.data.event;}
+  getEventBanner():EventBannerInfo{return this.data.banner;}
+  getMaintenanceState():MaintenanceState{return this.data.maintenance;}
+  getQuestions(mode:string,weakKeys:Record<string,number>):TypingQuestion[]{const q:TypingQuestion[]=[...(this.data?.questions??INITIAL_TYPING_QUESTIONS)];return (mode==='SENTENCE'?q.filter(x=>x.difficulty>=2):q).sort(()=>Math.random()-.5);}
+  listAllQuestions():TypingQuestion[]{return this.data.questions;}
+  getRankings(scope:RankingScope='GLOBAL',sort:RankingSortBy='CPM'):RankingEntry[]{return this.data?.rankings[scope+':'+sort]??[];}
+  listPublicRooms():OnlineRoomInfo[]{return this.data?.rooms??[];}
+  getFriends():FriendEntry[]{return this.data?.friends??[];}
+  getTournamentStandings():TournamentClassStanding[]{return this.data?.standings??[];}
+  listClasses():ClassRoomInfo[]{return this.data?.classes??[];}
+  getClassMembers(id:string):ClassMemberSummary[]{return this.data?.members[id]??[];}
+  listAnnouncements():AnnouncementItem[]{return this.data?.announcements??[];}
+  async submitTrainingSession(...args:Parameters<GameService['submitTrainingSession']>):Promise<Awaited<ReturnType<GameService['submitTrainingSession']>>> {return this.call('submitTrainingSession',args);}
+  async submitGameCenterSession(...args:Parameters<GameService['submitGameCenterSession']>):Promise<Awaited<ReturnType<GameService['submitGameCenterSession']>>> {return this.call('submitGameCenterSession',args);}
+  async claimQuest(...args:Parameters<GameService['claimQuest']>):Promise<Awaited<ReturnType<GameService['claimQuest']>>> {return this.call('claimQuest',args);}
+  async completeAdventureEncounter(...args:Parameters<GameService['completeAdventureEncounter']>):Promise<Awaited<ReturnType<GameService['completeAdventureEncounter']>>> {return this.call('completeAdventureEncounter',args);}
+  async completeLifeActivity(...args:Parameters<GameService['completeLifeActivity']>):Promise<Awaited<ReturnType<GameService['completeLifeActivity']>>> {return this.call('completeLifeActivity',args);}
+  async upgradeTownBuilding(...args:Parameters<GameService['upgradeTownBuilding']>):Promise<Awaited<ReturnType<GameService['upgradeTownBuilding']>>> {return this.call('upgradeTownBuilding',args);}
+  async buyOrEquipCosmetic(...args:Parameters<GameService['buyOrEquipCosmetic']>):Promise<Awaited<ReturnType<GameService['buyOrEquipCosmetic']>>> {return this.call('buyOrEquipCosmetic',args);}
+  async submitPartyOrEventSession(...args:Parameters<GameService['submitPartyOrEventSession']>):Promise<Awaited<ReturnType<GameService['submitPartyOrEventSession']>>> {return this.call('submitPartyOrEventSession',args);}
+  async createClass(...args:Parameters<GameService['createClass']>):Promise<Awaited<ReturnType<GameService['createClass']>>> {return this.call('createClass',args);}
+  async toggleClassActive(...args:Parameters<GameService['toggleClassActive']>):Promise<Awaited<ReturnType<GameService['toggleClassActive']>>> {return this.call('toggleClassActive',args);}
+  async reissueStudentPassword(...args:Parameters<GameService['reissueStudentPassword']>):Promise<Awaited<ReturnType<GameService['reissueStudentPassword']>>> {return this.call('reissueStudentPassword',args);}
+  async toggleUserActive(...args:Parameters<GameService['toggleUserActive']>):Promise<Awaited<ReturnType<GameService['toggleUserActive']>>> {return this.call('toggleUserActive',args);}
+  async updateUserRole(...args:Parameters<GameService['updateUserRole']>):Promise<Awaited<ReturnType<GameService['updateUserRole']>>> {return this.call('updateUserRole',args);}
+  async updateQuestion(...args:Parameters<GameService['updateQuestion']>):Promise<Awaited<ReturnType<GameService['updateQuestion']>>> {return this.call('updateQuestion',args);}
+  async addQuestion(...args:Parameters<GameService['addQuestion']>):Promise<Awaited<ReturnType<GameService['addQuestion']>>> {return this.call('addQuestion',args);}
+  async deleteQuestion(...args:Parameters<GameService['deleteQuestion']>):Promise<Awaited<ReturnType<GameService['deleteQuestion']>>> {return this.call('deleteQuestion',args);}
+  async postAnnouncement(...args:Parameters<GameService['postAnnouncement']>):Promise<Awaited<ReturnType<GameService['postAnnouncement']>>> {return this.call('postAnnouncement',args);}
+  async deleteAnnouncement(...args:Parameters<GameService['deleteAnnouncement']>):Promise<Awaited<ReturnType<GameService['deleteAnnouncement']>>> {return this.call('deleteAnnouncement',args);}
+  async setMaintenance(...args:Parameters<GameService['setMaintenance']>):Promise<Awaited<ReturnType<GameService['setMaintenance']>>> {return this.call('setMaintenance',args);}
+  async setActiveSeasonalEvent(...args:Parameters<GameService['setActiveSeasonalEvent']>):Promise<Awaited<ReturnType<GameService['setActiveSeasonalEvent']>>> {return this.call('setActiveSeasonalEvent',args);}
+  async createOnlineRoom(...args:Parameters<GameService['createOnlineRoom']>):Promise<Awaited<ReturnType<GameService['createOnlineRoom']>>> {return this.call('createOnlineRoom',args);}
+  async joinOnlineRoomByCode(...args:Parameters<GameService['joinOnlineRoomByCode']>):Promise<Awaited<ReturnType<GameService['joinOnlineRoomByCode']>>> {return this.call('joinOnlineRoomByCode',args);}
+  async addBotToRoom(...args:Parameters<GameService['addBotToRoom']>):Promise<Awaited<ReturnType<GameService['addBotToRoom']>>> {return this.call('addBotToRoom',args);}
+  async addFriendByCode(...args:Parameters<GameService['addFriendByCode']>):Promise<Awaited<ReturnType<GameService['addFriendByCode']>>> {return this.call('addFriendByCode',args);}
+  async roomInfo(...args:Parameters<GameService['roomInfo']>):Promise<Awaited<ReturnType<GameService['roomInfo']>>> {return this.call('roomInfo',args);}
+  async leaveRoom(...args:Parameters<GameService['leaveRoom']>):Promise<Awaited<ReturnType<GameService['leaveRoom']>>> {return this.call('leaveRoom',args);}
+  async startRoom(...args:Parameters<GameService['startRoom']>):Promise<Awaited<ReturnType<GameService['startRoom']>>> {return this.call('startRoom',args);}
+  async updateRoomProgress(...args:Parameters<GameService['updateRoomProgress']>):Promise<Awaited<ReturnType<GameService['updateRoomProgress']>>> {return this.call('updateRoomProgress',args);}
+  async finishRoom(...args:Parameters<GameService['finishRoom']>):Promise<Awaited<ReturnType<GameService['finishRoom']>>> {return this.call('finishRoom',args);}
+}
+export const apiClient = new ApiClient();
