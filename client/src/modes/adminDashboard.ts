@@ -1,5 +1,5 @@
 import { CATEGORY_LABELS, examLabel } from '../../../shared/constants/academy.js';
-import { SEASONAL_EVENTS } from '../../../shared/constants/worldData.js';
+import { SEASONAL_EVENTS, COSMETIC_CATALOG } from '../../../shared/constants/worldData.js';
 import type {
   SeasonalEventId,
   TypingQuestion,
@@ -275,6 +275,7 @@ export class AdminDashboardController {
     return `
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
         <div class="rpg-panel interactive" style="padding:14px;">
+          ${hasRolePermission(apiClient.getActiveUser()?.role??'PLAYER','ADMIN')?`<h3 style="font-size:15px;color:#fde047">アイテムプレゼント</h3><form id="adm-gift-form" style="display:grid;gap:8px;margin:10px 0 20px"><input required class="form-input" id="gift-account" placeholder="対象のアカウントID"><select class="form-input" id="gift-item">${COSMETIC_CATALOG.map(it=>`<option value="${it.id}">${escapeHtml(it.nameJa)} (${it.category}${it.giftOnly?' / 専用':''})</option>`).join('')}</select><button class="rpg-btn rpg-btn-emerald" type="submit">プレゼントする</button></form>`:''}
           <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">📢 お知らせ管理</h3>
           <form id="adm-notice-form" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
             <input class="form-input" id="adm-n-title" placeholder="お知らせタイトル" />
@@ -332,6 +333,7 @@ export class AdminDashboardController {
   }
 
   private bindEvents(): void {
+    this.overlay.querySelector('#adm-gift-form')?.addEventListener('submit',async e=>{e.preventDefault();const account=this.overlay.querySelector<HTMLInputElement>('#gift-account')?.value??'';const item=this.overlay.querySelector<HTMLSelectElement>('#gift-item')?.value??'';if(!window.confirm(account+' に選択したアイテムを贈りますか？'))return;try{const r=await apiClient.giftCosmetic(account,item);this.message=r.alreadyOwned?r.recipient+' は既に所持しています。':r.recipient+' に '+r.name+' を贈りました。';this.errorMsg='';}catch(err){this.errorMsg=err instanceof Error?err.message:'プレゼントに失敗しました。';}this.render();});
     this.overlay.querySelector('#btn-adm-back')?.addEventListener('click', async () => {
       soundManager.playSfx('btn_click');
       this.cb.onExitToLobby();

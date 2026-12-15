@@ -297,6 +297,20 @@ export const LIFE_TYPING_PROMPTS: Record<
 };
 
 export const COSMETIC_CATALOG: CosmeticItem[] = [
+  {"id":"skin_sakura","category":"SKIN","nameJa":"桜色のコート","description":"淡い桜色の冒険者衣装","priceCoins":180,"glyph":"桃","accentColor":"#d69eaf"},
+  {"id":"skin_midnight","category":"SKIN","nameJa":"夜空のマント","description":"落ち着いた深い青色の衣装","priceCoins":220,"glyph":"夜","accentColor":"#7896c4"},
+  {"id":"skin_cafe","category":"SKIN","nameJa":"カフェの制服","description":"温かい茶色の制服","priceCoins":150,"glyph":"茶","accentColor":"#b59873"},
+  {"id":"skin_snow","category":"SKIN","nameJa":"雪原の旅人","description":"雪色の冒険衣装","priceCoins":240,"glyph":"雪","accentColor":"#c5d9e0"},
+  {"id":"skin_developer","category":"SKIN","nameJa":"開発者のパーカー","description":"キーボードを愛する開発者の衣装","priceCoins":350,"glyph":"DEV","accentColor":"#7cb8ae"},
+  {"id":"pet_cat","category":"PET","nameJa":"三毛猫","description":"のんびり歩く三毛猫","priceCoins":200,"glyph":"🐈","accentColor":"#c99c77"},
+  {"id":"pet_rabbit","category":"PET","nameJa":"しろうさぎ","description":"ちょこんと座る白うさぎ","priceCoins":220,"glyph":"🐇","accentColor":"#dce2e5"},
+  {"id":"pet_penguin","category":"PET","nameJa":"こペンギン","description":"涼しい場所が好きな相棒","priceCoins":280,"glyph":"🐧","accentColor":"#839eba"},
+  {"id":"pet_nuko","category":"PET","nameJa":"ぬこ","description":"管理者から贈られる専用ペット","priceCoins":0,"glyph":"🐱","accentColor":"#e6ba81","giftOnly":true},
+  {"id":"title_keyboard","category":"TITLE","nameJa":"キーボードの友","description":"毎日の練習を応援する称号","priceCoins":100,"glyph":"KEY","accentColor":"#86c8bf"},
+  {"id":"title_focus","category":"TITLE","nameJa":"集中の達人","description":"静かに練習を続ける人へ","priceCoins":160,"glyph":"FOCUS","accentColor":"#92a9d6"},
+  {"id":"title_explorer","category":"TITLE","nameJa":"世界の言葉探検家","description":"さまざまな言葉に出会う旅人","priceCoins":220,"glyph":"WORLD","accentColor":"#a3c29d"},
+  {"id":"title_developer_noauth","category":"TITLE","nameJa":"権限なし開発者","description":"管理者から贈られる専用称号。システム権限とは無関係","priceCoins":0,"glyph":"DEV","accentColor":"#a7b6c9","giftOnly":true},
+  {"id":"title_developer_auth","category":"TITLE","nameJa":"権限あり開発者","description":"管理者から贈られる専用称号。称号自体は権限を変更しない","priceCoins":0,"glyph":"DEV","accentColor":"#e0c58c","giftOnly":true},
   // SKINS (cosmetic only - zero stat advantage!)
   { id: 'student_blue', category: 'SKIN', nameJa: '見習いブルーマント', description: 'はじまりの街の定番スタイル', priceCoins: 0, glyph: '🧥', accentColor: '#38bdf8' },
   { id: 'knight_gold', category: 'SKIN', nameJa: '黄金のタイピング騎士', description: '輝く金色のマントと兜', priceCoins: 180, glyph: '🛡', accentColor: '#fde047' },

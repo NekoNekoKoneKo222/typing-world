@@ -393,6 +393,7 @@ export interface LifeState {
 export type CosmeticCategory = 'SKIN' | 'PET' | 'TITLE' | 'ICON' | 'DECOR' | 'EMOTE';
 
 export interface CosmeticItem {
+  giftOnly?: boolean;
   id: string;
   category: CosmeticCategory;
   nameJa: string;

@@ -917,6 +917,17 @@ export class GameService {
     return { newLevel: curLv + 1 };
   }
 
+  public giftCosmetic(accountCode:string,itemId:string):{name:string;recipient:string;alreadyOwned:boolean} {
+    const actor=this.requireRole('ADMIN');
+    const target=[...this.users.values()].find(u=>u.accountCode===accountCode.trim().toUpperCase()&&u.isActive);
+    if(!target)throw Error('対象アカウントが見つかりません。');
+    if(target.userId!==actor.userId&&!this.canManageUser(target))throw Error('対象アカウントの管理権限がありません。');
+    const item=COSMETIC_CATALOG.find(c=>c.id===itemId);if(!item)throw Error('アイテムが見つかりません。');
+    const prog=this.worldProgressByUser.get(target.userId)??createDefaultWorldProgress();
+    const alreadyOwned=prog.ownedCosmetics.includes(item.id);if(!alreadyOwned)prog.ownedCosmetics.push(item.id);this.worldProgressByUser.set(target.userId,prog);
+    return {name:item.nameJa,recipient:target.profile.displayName,alreadyOwned};
+  }
+
   public async buyOrEquipCosmetic(itemId: string): Promise<{ action: 'bought' | 'equipped'; item: CosmeticItem }> {
     const user = this.getActiveUser();
     if (!user) throw new Error('ログインが必要です。');
@@ -926,6 +937,7 @@ export class GameService {
 
     let action: 'bought' | 'equipped' = 'equipped';
     if (!prog.ownedCosmetics.includes(item.id)) {
+      if(item.giftOnly)throw Error('管理者からのプレゼント専用アイテムです。');
       if (user.profile.coins < item.priceCoins) {
         throw new Error(`コインが足りません（必要: ${item.priceCoins}🪙）。`);
       }

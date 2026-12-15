@@ -93,6 +93,7 @@ class ApiClient {
   async completeAdventureEncounter(...args:Parameters<GameService['completeAdventureEncounter']>):Promise<Awaited<ReturnType<GameService['completeAdventureEncounter']>>> {return this.call('completeAdventureEncounter',args);}
   async completeLifeActivity(...args:Parameters<GameService['completeLifeActivity']>):Promise<Awaited<ReturnType<GameService['completeLifeActivity']>>> {return this.call('completeLifeActivity',args);}
   async upgradeTownBuilding(...args:Parameters<GameService['upgradeTownBuilding']>):Promise<Awaited<ReturnType<GameService['upgradeTownBuilding']>>> {return this.call('upgradeTownBuilding',args);}
+  async giftCosmetic(...args:Parameters<GameService['giftCosmetic']>):Promise<ReturnType<GameService['giftCosmetic']>> {return this.call('giftCosmetic',args);}
   async buyOrEquipCosmetic(...args:Parameters<GameService['buyOrEquipCosmetic']>):Promise<Awaited<ReturnType<GameService['buyOrEquipCosmetic']>>> {return this.call('buyOrEquipCosmetic',args);}
   async submitPartyOrEventSession(...args:Parameters<GameService['submitPartyOrEventSession']>):Promise<Awaited<ReturnType<GameService['submitPartyOrEventSession']>>> {return this.call('submitPartyOrEventSession',args);}
   async createClass(...args:Parameters<GameService['createClass']>):Promise<Awaited<ReturnType<GameService['createClass']>>> {return this.call('createClass',args);}

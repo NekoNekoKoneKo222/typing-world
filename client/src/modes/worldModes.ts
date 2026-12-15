@@ -477,8 +477,8 @@ export class WorldModesController {
                 <div style="background:rgba(15,23,42,0.88); border:2px solid ${equipped ? '#fde047' : it.accentColor}; border-radius:7px; padding:10px; display:flex; flex-direction:column; gap:6px;">
                   <div style="font-size:20px;">${it.glyph} <strong style="font-size:14px;">${escapeHtml(it.nameJa)}</strong></div>
                   <div style="font-size:12px; color:#cbd5e1; flex:1;">${escapeHtml(it.description)}</div>
-                  <button class="rpg-btn ${equipped ? 'rpg-btn-secondary' : owned ? 'rpg-btn-sky' : ''}" data-buy-cosmetic="${it.id}" style="min-height:34px; font-size:12px;">
-                    ${equipped ? '✔ 装備中' : owned ? '装備する' : `🪙 ${it.priceCoins} で解放`}
+                  <button class="rpg-btn ${equipped ? 'rpg-btn-secondary' : owned ? 'rpg-btn-sky' : ''}" data-buy-cosmetic="${it.id}" ${it.giftOnly&&!owned?'disabled':''} style="min-height:34px; font-size:12px;">
+                    ${equipped ? '✔ 装備中' : owned ? '装備する' : it.giftOnly?'管理者プレゼント専用':`🪙 ${it.priceCoins} で解放`}
                   </button>
                 </div>
               `;
