@@ -139,6 +139,14 @@ export class GameService {
   private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
   private questions: TypingQuestion[] = [...INITIAL_TYPING_QUESTIONS];
   private learningCatalogVersion = 1;
+  private recordLearning(user: StoredUser, mode: string, cpm: number, accuracy: number, durationMs: number, completedWords: number): void {
+    const stats=user.stats;
+    const prev=stats.measuredSessions ?? stats.totalSessions;
+    stats.measuredSessions=prev+1;
+    stats.avgCpm=Number(((stats.avgCpm*prev+cpm)/(prev+1)).toFixed(1));
+    stats.avgAccuracy=Number(((stats.avgAccuracy*prev+accuracy)/(prev+1)).toFixed(1));
+    stats.recentSessions=[{mode,cpm,accuracy,durationMs,completedWords,createdAt:new Date().toISOString()},...(stats.recentSessions??[])].slice(0,50);
+  }
   private rooms = new Map<string, OnlineRoomInfo>();
   private friendsByUser = new Map<string, string[]>();
   private worldProgressByUser = new Map<string, PlayerWorldProgress>();
@@ -493,15 +501,11 @@ export class GameService {
 
     const leveledUp = this.applyRewards(user, expGained, coinsGained);
 
-    const prev = user.stats.totalSessions;
+    this.recordLearning(user, sub.mode, cpm, accuracy, durationMs, sub.completedWords);
     user.stats.totalSessions += 1;
     user.stats.totalPracticeSec += Math.round(durationMs / 1000);
     user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
     user.stats.bestCombo = Math.max(user.stats.bestCombo, maxCombo);
-    user.stats.avgCpm = Number(((user.stats.avgCpm * prev + cpm) / user.stats.totalSessions).toFixed(1));
-    user.stats.avgAccuracy = Number(
-      ((user.stats.avgAccuracy * prev + accuracy) / user.stats.totalSessions).toFixed(1),
-    );
     for (const [k, cnt] of Object.entries(sub.weakKeys)) {
       user.stats.weakKeys[k] = (user.stats.weakKeys[k] ?? 0) + cnt;
     }
@@ -569,16 +573,12 @@ export class GameService {
       amount: masteryGained,
     });
 
-    const prev = user.stats.totalSessions;
+    this.recordLearning(user, sub.mode, cpm, accuracy, durationMs, sub.completedWords);
     user.stats.totalSessions += 1;
     user.stats.totalPracticeSec += Math.round(durationMs / 1000);
     user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
     user.stats.bestCombo = Math.max(user.stats.bestCombo, maxCombo);
     user.stats.bestModeScore = Math.max(user.stats.bestModeScore ?? 0, sub.score);
-    user.stats.avgCpm = Number(((user.stats.avgCpm * prev + cpm) / user.stats.totalSessions).toFixed(1));
-    user.stats.avgAccuracy = Number(
-      ((user.stats.avgAccuracy * prev + accuracy) / user.stats.totalSessions).toFixed(1),
-    );
     for (const [k, cnt] of Object.entries(sub.weakKeys)) {
       user.stats.weakKeys[k] = (user.stats.weakKeys[k] ?? 0) + cnt;
     }
@@ -1063,6 +1063,8 @@ export class GameService {
         avgAccuracy: u.stats.avgAccuracy,
         totalSessions: u.stats.totalSessions,
         totalPracticeSec: u.stats.totalPracticeSec,
+        measuredSessions: u.stats.measuredSessions ?? u.stats.totalSessions,
+        recentSessions: u.stats.recentSessions ?? [],
         weakKeys: { ...u.stats.weakKeys },
         joinedAt: u.joinedAt,
       }));

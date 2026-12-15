@@ -111,7 +111,18 @@ export interface UserProfile {
   partyMastery: number;
 }
 
+export interface LearningSessionRecord {
+  mode: string;
+  cpm: number;
+  accuracy: number;
+  durationMs: number;
+  completedWords: number;
+  createdAt: string;
+}
+
 export interface TypingStatsSummary {
+  measuredSessions?: number;
+  recentSessions?: LearningSessionRecord[];
   bestCpm: number;
   avgCpm: number;
   avgAccuracy: number;
@@ -136,6 +147,8 @@ export interface ClassRoomInfo {
 }
 
 export interface ClassMemberSummary {
+  measuredSessions?: number;
+  recentSessions?: LearningSessionRecord[];
   userId: string;
   accountCode: string;
   displayName: string;

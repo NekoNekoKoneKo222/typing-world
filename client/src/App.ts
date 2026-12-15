@@ -140,7 +140,7 @@ export class TypingWorldApp {
   public async mount(): Promise<void> {
     await apiClient.init();
     if (apiClient.getActiveUser()) {
-      try { this.lobbyData=await apiClient.getLobbyBootstrap(); this.view='lobby'; } catch { this.view='auth'; }
+      try { await this.enterLobby(); } catch { this.view='auth'; }
     }
     this.render();
     window.setInterval(()=>{if(this.view==='lobby' && !document.hidden)void apiClient.getLobbyBootstrap().then(data=>{if(this.view==='lobby'){this.lobbyData=data;this.render();}}).catch(()=>{});},20000);

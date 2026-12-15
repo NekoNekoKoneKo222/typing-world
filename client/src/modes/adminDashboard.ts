@@ -106,9 +106,13 @@ export class AdminDashboardController {
       this.selectedClassId = classes[0].id;
     }
     const members = this.selectedClassId ? apiClient.getClassMembers(this.selectedClassId) : [];
+    const learners=members.filter(m=>m.role==='PLAYER');
+    const measured=learners.filter(m=>(m.measuredSessions??m.totalSessions)>0);
+    const mean=(key:'avgCpm'|'avgAccuracy')=>measured.length ? (measured.reduce((sum,m)=>sum+(m[key]??0),0)/measured.length).toFixed(1) : '—';
+    const minutes=Math.round(learners.reduce((sum,m)=>sum+(m.totalPracticeSec??0),0)/60);
 
     return `
-      <div style="display:grid; grid-template-columns:1fr 1.45fr; gap:12px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:12px;">
         <div class="rpg-panel interactive" style="padding:14px;">
           <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">➕ クラス作成（クラスID自動発行）</h3>
           <form id="adm-create-class" style="display:flex; flex-direction:column; gap:8px;">
@@ -139,14 +143,20 @@ export class AdminDashboardController {
         </div>
 
         <div class="rpg-panel interactive" style="padding:14px;">
-          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">👩‍🎓 生徒アカウント・成長記録・パスワード再発行</h3>
-          <table class="rpg-table">
+          <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">学習管理・生徒の成績</h3>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;font-size:13px;">
+            <span>平均正答率 ${mean('avgAccuracy')}${measured.length?'%':''}</span><span>平均速度 ${mean('avgCpm')} CPM</span><span>総練習時間 ${minutes}分</span><span>練習済み ${measured.length}/${learners.length}人</span>
+            <button class="chip-btn" id="adm-refresh-grades">最新の成績を取得</button>
+          </div>
+          <p style="font-size:11px;color:#94a3b8;">道場・ゲームセンターの計測結果。平均は練習済みの生徒の平均。履歴は更新後の直近50件。</p>
+          <div style="overflow-x:auto;"><table class="rpg-table">
             <thead>
               <tr>
                 <th>生徒 / 状態</th>
                 <th>ID</th>
                 <th>最高/平均速度</th>
-                <th>正確率 / 回数</th>
+                <th>平均正答率 / 回数</th>
+                <th>練習時間 / 履歴</th>
                 <th>苦手キー</th>
                 <th>操作</th>
               </tr>
@@ -169,7 +179,11 @@ export class AdminDashboardController {
                         </td>
                         <td style="font-family:monospace; font-size:11px;">${escapeHtml(m.accountCode)}</td>
                         <td style="color:#38bdf8;">${m.bestCpm} / ${m.avgCpm ?? 0}</td>
-                        <td style="color:#4ade80;">${m.avgAccuracy}% (${m.totalSessions}回)</td>
+                        <td style="color:#4ade80;">${(m.measuredSessions??m.totalSessions)>0?m.avgAccuracy+'%':'未計測'} (${m.measuredSessions??m.totalSessions}回)</td>
+                        <td style="min-width:140px;">${Math.round((m.totalPracticeSec??0)/60)}分
+                          <details><summary>成績履歴</summary>${(m.recentSessions??[]).length?(m.recentSessions??[]).map(r=>`<div style="font-size:11px;margin:5px 0;">${escapeHtml(new Date(r.createdAt).toLocaleString('ja-JP'))} / ${escapeHtml(r.mode)}<br>${r.cpm} CPM・${r.accuracy}%・${r.completedWords}問・${Math.round(r.durationMs/1000)}秒</div>`).join(''):'履歴なし（更新後に記録）'}</details>
+                          <div style="font-size:10px;color:#94a3b8;">最終: ${m.recentSessions?.[0]?escapeHtml(new Date(m.recentSessions[0].createdAt).toLocaleString('ja-JP')):'未記録'}</div>
+                        </td>
                         <td style="color:#fb7185; font-size:11px;">${weakStr || 'なし'}</td>
                         <td style="display:flex; gap:4px; flex-wrap:wrap;">
                           <button class="chip-btn" data-adm-reissue="${m.userId}">PW再発行</button>
@@ -184,10 +198,10 @@ export class AdminDashboardController {
                     `;
                       })
                       .join('')
-                  : `<tr><td colspan="6" style="color:#94a3b8;">生徒がいません。</td></tr>`
+                  : `<tr><td colspan="7" style="color:#94a3b8;">生徒がいません。</td></tr>`
               }
             </tbody>
-          </table>
+          </table></div>
         </div>
       </div>
     `;
@@ -331,6 +345,7 @@ export class AdminDashboardController {
       });
     });
 
+    this.overlay.querySelector('#adm-refresh-grades')?.addEventListener('click',async()=>{try{await apiClient.refresh();this.message='最新の成績を取得しました。';this.errorMsg='';}catch(err){this.errorMsg=err instanceof Error?err.message:'取得できませんでした。';}this.render();});
     this.overlay.querySelector('#adm-create-class')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       soundManager.playSfx('btn_click');
