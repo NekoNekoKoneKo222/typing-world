@@ -181,7 +181,7 @@ export class TypingWorldApp {
   private stopExamTimer():void {if(this.examTimer!==undefined){window.clearInterval(this.examTimer);this.examTimer=undefined;}}
   private setFocusMode(value:boolean):void {this.focusMode=value;document.body.classList.toggle('focus-typing',value);if(value){this.canvasRenderer.pause();soundManager.playBgm('none');}else this.canvasRenderer.resume();}
   private disposeSubControllers(): void {
-    this.trainingRunning = false;this.stopExamTimer();this.setFocusMode(false);
+    this.canvasRenderer.cancelClearCinematic();    this.trainingRunning = false;this.stopExamTimer();this.setFocusMode(false);
     this.gameCenter.dispose();
     this.onlineMode.dispose();
     this.worldModes.dispose();
@@ -416,6 +416,7 @@ export class TypingWorldApp {
     if(!this.trainingRunning||this.savingTraining)return;
     this.trainingRunning = false;this.stopExamTimer();this.savingTraining=true;
     const durationMs = ['EXAM','GHOST'].includes(this.trainingSubMode)?EXAM_SECONDS*1000:Math.max(1000, Date.now() - this.sessionStartMs);
+    const cinematic=(!this.focusMode&&this.trainingSubMode!=='PERFECT'&&this.qIndex>=Math.min(this.targetWordCount,this.questions.length))?this.canvasRenderer.playClearCinematic():Promise.resolve();
     this.render();
 
     const submission:TypingSessionSubmission={
@@ -443,6 +444,7 @@ export class TypingWorldApp {
       const u=apiClient.getActiveUser();if(u&&(!navigator.onLine||err instanceof TypeError||(err instanceof Error&&err.message.includes('通信エラー')))){try{const q=this.offlineQueue();if(q.length>=100)throw Error('保存上限');q.push({userId:u.userId,submission});localStorage.setItem('tw-pending-training',JSON.stringify(q));this.trainingError='端末に成績を保存しました。再接続時に同期します。';}catch{this.trainingError='端末に保存できませんでした。';}}else this.trainingError=err instanceof Error ? err.message : 'スコア送信に失敗しました。';
     }
 
+    await cinematic;
     this.savingTraining=false;
     if(this.view==='training'){this.syncWindowGameState();this.render();}
   }

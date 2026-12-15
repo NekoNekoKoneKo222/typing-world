@@ -182,13 +182,23 @@ export class WorldCanvasRenderer {
   private sceneCacheTime=-1;
   private lastHitFx=0;
   private effectsEnabled=true;
+  private clearUntil=0;
+  private clearCancel:(()=>void)|null=null;
+  public cancelClearCinematic():void{this.clearCancel?.();}
+  public playClearCinematic(label='CLEAR!'):Promise<void>{
+    if(this.paused||!this.effectsEnabled||document.hidden||matchMedia('(prefers-reduced-motion: reduce)').matches)return Promise.resolve();
+    this.cancelClearCinematic();this.clearUntil=performance.now()+900;
+    this.triggerWordClear(label);const layer=document.createElement('div');layer.className='clear-cinematic';layer.setAttribute('role','status');
+    const content=document.createElement('div');content.className='clear-cinematic-title';const title=document.createElement('strong');title.textContent=label;const caption=document.createElement('small');caption.textContent='COMPLETE';content.append(title,caption);layer.append(content);document.body.append(layer);
+    return new Promise<void>(resolve=>{let timer=0;const finish=()=>{window.clearTimeout(timer);layer.remove();this.clearUntil=0;this.clearCancel=null;resolve();};this.clearCancel=finish;timer=window.setTimeout(finish,900);});
+  }
   private skinColor='#38bdf8';
   private equippedPet='slime_mint';
   private nukoImage:HTMLImageElement|null=null;
   private developerEffect=false;
   private titleEffect='';
   private tintedHeroes=new WeakMap<HTMLCanvasElement,BakedSprite>();
-  public setEffects(enabled:boolean):void {this.effectsEnabled=enabled;}
+  public setEffects(enabled:boolean):void {this.effectsEnabled=enabled;if(!enabled)this.cancelClearCinematic();}
   public setCosmetics(color:string,pet:string,title:string):void {if(this.skinColor!==color){this.skinColor=color;this.tintedHeroes=new WeakMap();}this.equippedPet=pet;if(pet==='pet_nuko'&&!this.nukoImage){this.nukoImage=new Image();this.nukoImage.src='/assets/pets/nuko.png';}this.titleEffect=title;this.developerEffect=title==='title_developer_auth'||title==='title_developer_noauth';}
   private heroSkin(sprite:BakedSprite):BakedSprite {if(this.skinColor==='#38bdf8')return sprite;const old=this.tintedHeroes.get(sprite.canvas);if(old)return old;const c=document.createElement('canvas');c.width=sprite.width;c.height=sprite.height;const ctx=c.getContext('2d')!;ctx.drawImage(sprite.canvas,0,0);const im=ctx.getImageData(0,0,c.width,c.height);const rgb=this.skinColor.slice(1).match(/../g)?.map(x=>parseInt(x,16))??[56,189,248];for(let i=0;i<im.data.length;i+=4){const [r,g,b]=[im.data[i],im.data[i+1],im.data[i+2]];if(im.data[i+3]&&b>r*1.2&&b>g*1.04&&b>70){const shade=Math.max(.25,b/255);for(let j=0;j<3;j++)im.data[i+j]=Math.round(rgb[j]*shade);}}ctx.putImageData(im,0,0);const result={...sprite,canvas:c};this.tintedHeroes.set(sprite.canvas,result);return result;}
   private drawDeveloperEffect(ctx:CanvasRenderingContext2D,x:number,y:number,scale:number):void {if(!this.developerEffect||!this.effectsEnabled||matchMedia('(prefers-reduced-motion: reduce)').matches)return;ctx.save();ctx.font='bold 7px monospace';ctx.textAlign='center';for(let i=0;i<10;i++){const side=i%2===0?-1:1;const t=(this.elapsed*.38+i*.173)%1;const px=Math.round(x+side*(13*scale+((i%3)*5))+Math.sin(t*6.28+i)*2);const py=Math.round(y-3-t*40*scale);ctx.globalAlpha=.65*Math.sin(t*Math.PI);ctx.lineWidth=2;ctx.strokeStyle='#08120c';const digit=i%3===0?'0':'1';ctx.strokeText(digit,px,py);ctx.fillStyle=i%4===0?'#143620':'#75b98b';ctx.fillText(digit,px,py);}ctx.restore();}
@@ -277,13 +287,14 @@ export class WorldCanvasRenderer {
       // 30 FPS animation budget; keyboard handling and game timers are independent.
       if(elapsed<(this.effectsEnabled?31:66))return;
       const dt=Math.min(0.1,Math.max(0.001,elapsed/1000));this.lastTs=ts;
-      this.step(dt);this.render();
+      const remaining=this.clearUntil-ts;const scale=remaining>0?0.25+0.75*Math.max(0,1-remaining/220):1;
+      this.step(dt*scale);this.render();
     };
     this.rafId = requestAnimationFrame(loop);
   }
 
   public pause(): void {
-    this.paused = true;
+    this.cancelClearCinematic();this.paused = true;
   }
 
   public resume(): void {
@@ -292,7 +303,7 @@ export class WorldCanvasRenderer {
   }
 
   public destroy(): void {
-    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.cancelClearCinematic();    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resizeHandler);
   }
 

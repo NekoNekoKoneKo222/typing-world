@@ -857,6 +857,7 @@ export class GameCenterController {
     this.running = false;
     const mode = this.activeMode ?? 'RACE';
     const durationMs = Math.max(1000, Date.now() - this.sessionStartMs);
+    const cinematic=won?this.canvas.playClearCinematic(mode==='BATTLE'?'VICTORY!':'CLEAR!'):Promise.resolve();
 
     try {
       const res = await apiClient.submitGameCenterSession({
@@ -884,6 +885,7 @@ export class GameCenterController {
       // Ignore fallback errors
     }
 
+    await cinematic;
     this.render();
   }
 

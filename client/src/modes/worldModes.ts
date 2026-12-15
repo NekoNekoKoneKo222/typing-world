@@ -196,6 +196,7 @@ export class WorldModesController {
     const total = Math.max(1, this.correctKeys + this.missKeys);
     const acc = Number(((this.correctKeys / total) * 100).toFixed(1));
 
+    const cinematic=kind?this.canvas.playClearCinematic(kind==='adventure'?'VICTORY!':'CLEAR!'):Promise.resolve();
     if (kind === 'adventure') {
       const res = await apiClient.completeAdventureEncounter(
         this.selectedArea.id,
@@ -213,6 +214,7 @@ export class WorldModesController {
       if (res.leveledUp) soundManager.playSfx('level_up');
     }
 
+    await cinematic;
     this.canvas.setMode('town');
     soundManager.playBgm('town');
     await this.cb.onProfileUpdated();

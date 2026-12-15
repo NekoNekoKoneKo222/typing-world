@@ -282,12 +282,13 @@ export class OnlineModeController {
     this.matchRunning = false;
     this.matchFinished = true;
     if (!this.activeRoom) return;
+    const endMs=Date.now();
     if(this.multiplayer()){
       const me=this.activeRoom.participants.find(p=>p.id===this.myId());
       if(me)try{this.activeRoom=await apiClient.updateRoomProgress(this.activeRoom.id,me.progress,me.score,Math.min(1200,me.cpm));}catch(err){this.errorMsg=err instanceof Error?err.message:'通信エラー';this.render();return;}
     }else{this.activeRoom.status='FINISHED';await apiClient.finishRoom(this.activeRoom.id);}
 
-    const mins = Math.max(1 / 60, (Date.now() - this.startMs) / 60_000);
+    const mins = Math.max(1 / 60, (endMs - this.startMs) / 60_000);
     const cpm = Math.round(this.correctKeys / mins);
     const total = Math.max(1, this.correctKeys + this.missKeys);
     const accuracy = Number(((this.correctKeys / total) * 100).toFixed(1));
@@ -301,6 +302,7 @@ export class OnlineModeController {
     const won =
       this.multiplayer()?this.activeRoom.winnerId===this.myId():this.activeRoom.playMode === 'COOP_BOSS' ? this.bossHp <= 0 : cleared && myRank <= 2;
 
+    const cinematic=won?this.canvas.playClearCinematic('VICTORY!'):Promise.resolve();
     const reward = await apiClient.submitPartyOrEventSession({
       label: ROOM_MODE_LABEL[this.activeRoom.playMode],
       score: Math.max(200, me?.score ?? this.correctKeys * 15),
@@ -321,6 +323,7 @@ export class OnlineModeController {
     };
 
     if (reward.leveledUp) soundManager.playSfx('level_up');
+    await cinematic;
     await this.cb.onProfileUpdated();
     this.render();
   }

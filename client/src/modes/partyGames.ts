@@ -308,6 +308,7 @@ export class PartyEventsController {
     const accuracy = Number(((this.correctKeys / total) * 100).toFixed(1));
     const isEvent = modeId === 'EVENT_BOSS' || modeId === 'TOURNAMENT';
 
+    const cinematic=won?this.canvas.playClearCinematic('VICTORY!'):Promise.resolve();
     const res = await apiClient.submitPartyOrEventSession({
       label: String(modeId || 'PARTY'),
       score: this.score,
@@ -321,6 +322,7 @@ export class PartyEventsController {
       res.eventPoints > 0 ? ` ／ イベントPt +${res.eventPoints}` : ''
     }`;
     if (res.leveledUp) soundManager.playSfx('level_up');
+    await cinematic;
     this.canvas.setMode('town');
     soundManager.playBgm('town');
     await this.cb.onProfileUpdated();
