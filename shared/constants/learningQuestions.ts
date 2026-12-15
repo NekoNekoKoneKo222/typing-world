@@ -2245,8 +2245,8 @@ export const ACADEMY_QUESTIONS: TypingQuestion[] = [
 ];
 
 export function isJapaneseQuestion(q:Pick<TypingQuestion,'display'|'reading'|'category'>):boolean {
-  // Keep Japanese and numeric/symbol prompts; exclude English and alphabet-only prompts from mixed pools.
-  return q.category!=='ENGLISH' && !!q.display.trim() && !!q.reading.trim() && !/[a-z]/i.test(q.display.normalize('NFKC')) && !/[a-z]/i.test(q.reading.normalize('NFKC'));
+  // Japanese prompts only: exclude English, raw numbers and key/symbol drills from mixed pools.
+  return q.category!=='ENGLISH' && q.category!=='KEYS' && !!q.display.trim() && !!q.reading.trim() && !/[a-z0-9]/i.test(q.display.normalize('NFKC')) && !/[a-z0-9]/i.test(q.reading.normalize('NFKC'));
 }
 const ALL_LEARNING_QUESTIONS: TypingQuestion[] = [
   ...ACADEMY_QUESTIONS,

@@ -405,7 +405,7 @@ export class GameService {
       category,
       difficulty,
     };
-    if(!isJapaneseQuestion(q))throw Error('英語・英字の問題は登録できません。日本語の表示とよみがなを使用してください。');
+    if(!isJapaneseQuestion(q))throw Error('英語・英字・数字・記号専用の問題は登録できません。日本語の表示とよみがなを使用してください。');
     this.questions.unshift(q);
     return q;
   }
@@ -420,7 +420,7 @@ export class GameService {
     this.requireRole('TEACHER');
     const q = this.questions.find((item) => item.id === id);
     if (!q) throw new Error('問題が見つかりません。');
-    if(!isJapaneseQuestion({display:display.trim(),reading:reading.trim(),category}))throw Error('英語・英字の問題は登録できません。日本語の表示とよみがなを使用してください。');
+    if(!isJapaneseQuestion({display:display.trim(),reading:reading.trim(),category}))throw Error('英語・英字・数字・記号専用の問題は登録できません。日本語の表示とよみがなを使用してください。');
     q.display = display.trim().slice(0, 48);
     q.reading = reading.trim().slice(0, 64);
     q.category = category;
