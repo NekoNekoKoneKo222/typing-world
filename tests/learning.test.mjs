@@ -10,3 +10,6 @@ test('exam requires both speed and accuracy',()=>{assert.equal(examLabel(examRan
 
 import {petLevel,petAffinity,lessonQuestions} from '../server-build/shared/constants/evolution.js';
 test('pet progression is bounded and home lessons available',()=>{assert.equal(petLevel(0),1);assert.equal(petLevel(1e9),100);assert.equal(petAffinity(10000),100);assert.ok(lessonQuestions('HOME').length>5);});
+
+import {isJapaneseQuestion} from '../server-build/shared/constants/learningQuestions.js';
+test('English prompts never enter learning pools, including fallback and old saved questions',()=>{const english={id:'old-english',display:'hello world',reading:'hello world',category:'ENGLISH',difficulty:2};const tech={id:'old-tech',display:'HTML',reading:'html',category:'TECH',difficulty:1};const jp={id:'jp',display:'猫',reading:'ねこ',category:'DAILY',difficulty:1};assert.equal(isJapaneseQuestion(english),false);assert.equal(isJapaneseQuestion(tech),false);for(const mode of ['WORD','SENTENCE','FOCUS','EXAM','WEAK_POINT','GHOST','ENDLESS'])assert.ok(selectLearningQuestions([english,tech,jp],mode,{}).every(isJapaneseQuestion));assert.ok(LEARNING_QUESTIONS.every(isJapaneseQuestion));assert.ok(lessonQuestions('PRACTICAL').every(isJapaneseQuestion));assert.ok(!lessonQuestions('HOME').some(q=>q.display.includes('quick brown fox')));});

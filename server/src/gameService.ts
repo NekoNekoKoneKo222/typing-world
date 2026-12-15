@@ -1,6 +1,6 @@
 import { unlockEvolution } from '../../shared/constants/evolution.js';
 import { examRank, EXAM_SECONDS } from '../../shared/constants/academy.js';
-import { LEARNING_QUESTIONS, selectLearningQuestions } from '../../shared/constants/learningQuestions.js';
+import { LEARNING_QUESTIONS, selectLearningQuestions, isJapaneseQuestion } from '../../shared/constants/learningQuestions.js';
 import {
   GAME_MODES,
   INITIAL_ANNOUNCEMENTS,
@@ -211,7 +211,7 @@ export class GameService {
     this.touch(u.userId);
     const classes = hasRolePermission(u.role, 'TEACHER') ? this.listClasses() : [];
     return { user: { userId: u.userId, profile: u.profile, stats: u.stats, role: u.role },
-      progress: this.getWorldProgress(), cosmetics:this.catalog(), schoolMode:this.schoolMode,customEvent:this.customEvent?{name:this.customEvent.name,targetCpm:this.customEvent.targetCpm,endsAt:this.customEvent.endsAt,results:Object.values(this.customEvent.results).sort((a,b)=>b.cpm-a.cpm).slice(0,50)}:null,giftHistory:hasRolePermission(u.role,'ADMIN')?this.giftHistory:[], questions: this.questions, event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance,
+      progress: this.getWorldProgress(), cosmetics:this.catalog(), schoolMode:this.schoolMode,customEvent:this.customEvent?{name:this.customEvent.name,targetCpm:this.customEvent.targetCpm,endsAt:this.customEvent.endsAt,results:Object.values(this.customEvent.results).sort((a,b)=>b.cpm-a.cpm).slice(0,50)}:null,giftHistory:hasRolePermission(u.role,'ADMIN')?this.giftHistory:[], questions: this.questions.filter(isJapaneseQuestion), event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance,
       announcements: this.announcements, rankings: Object.fromEntries(['GLOBAL','CLASS'].flatMap(scope => ['CPM','ACCURACY','LEVEL','SCORE'].map(sort => [scope+':'+sort,this.getRankings(scope as RankingScope,sort as RankingSortBy)]))),
       rooms: this.listPublicRooms(), friends: this.getFriends(), standings: this.getTournamentStandings(), classes,
       members: Object.fromEntries(classes.map(c=>[c.id,this.getClassMembers(c.id)])),
@@ -385,7 +385,7 @@ export class GameService {
   }
 
   public listAllQuestions(): TypingQuestion[] {
-    return [...this.questions];
+    return this.questions.filter(isJapaneseQuestion);
   }
 
   public addQuestion(
@@ -405,6 +405,7 @@ export class GameService {
       category,
       difficulty,
     };
+    if(!isJapaneseQuestion(q))throw Error('英語・英字の問題は登録できません。日本語の表示とよみがなを使用してください。');
     this.questions.unshift(q);
     return q;
   }
@@ -419,6 +420,7 @@ export class GameService {
     this.requireRole('TEACHER');
     const q = this.questions.find((item) => item.id === id);
     if (!q) throw new Error('問題が見つかりません。');
+    if(!isJapaneseQuestion({display:display.trim(),reading:reading.trim(),category}))throw Error('英語・英字の問題は登録できません。日本語の表示とよみがなを使用してください。');
     q.display = display.trim().slice(0, 48);
     q.reading = reading.trim().slice(0, 64);
     q.category = category;

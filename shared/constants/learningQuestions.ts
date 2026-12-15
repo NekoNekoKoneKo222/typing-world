@@ -2244,7 +2244,11 @@ export const ACADEMY_QUESTIONS: TypingQuestion[] = [
   }
 ];
 
-export const LEARNING_QUESTIONS: TypingQuestion[] = [
+export function isJapaneseQuestion(q:Pick<TypingQuestion,'display'|'reading'|'category'>):boolean {
+  // Keep Japanese and numeric/symbol prompts; exclude English and alphabet-only prompts from mixed pools.
+  return q.category!=='ENGLISH' && !!q.display.trim() && !!q.reading.trim() && !/[a-z]/i.test(q.display.normalize('NFKC')) && !/[a-z]/i.test(q.reading.normalize('NFKC'));
+}
+const ALL_LEARNING_QUESTIONS: TypingQuestion[] = [
   ...ACADEMY_QUESTIONS,
   {
     "id": "learn-v1-001",
@@ -3340,6 +3344,8 @@ export const LEARNING_QUESTIONS: TypingQuestion[] = [
   }
 ];
 
+export const LEARNING_QUESTIONS=ALL_LEARNING_QUESTIONS.filter(isJapaneseQuestion);
+
 export function shuffleQuestions<T>(items: readonly T[], random = Math.random): T[] {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
@@ -3350,12 +3356,13 @@ export function shuffleQuestions<T>(items: readonly T[], random = Math.random): 
 }
 
 export function selectLearningQuestions(source: TypingQuestion[], mode: string, weakKeys: Record<string, number>): TypingQuestion[] {
-  let pool = [...source];
+  const allowed=source.filter(isJapaneseQuestion);
+  let pool = [...allowed];
   if(mode==='EXAM')pool=pool.filter(q=>q.difficulty<=2 && !['KEYS','ENGLISH','TECH'].includes(q.category) && q.reading.length>=4);
   const keys = (q: TypingQuestion) => tokenizeReading(q.reading).map(t => t.options[0]).join('');
   if (mode === 'WORD') pool = pool.filter(q => q.difficulty === 1);
   if (mode === 'SENTENCE') pool = pool.filter(q => q.difficulty >= 2 && q.reading.length >= 10);
-  if (!pool.length) pool = [...source];
+  if (!pool.length) pool = mode==='EXAM'?[]:[...allowed];
   const shuffled = shuffleQuestions(pool);
   if (mode === 'WEAK_POINT'||mode==='PAIR') {
     const weak = Object.entries(weakKeys).filter(([k,v]) => /^[a-z]$/i.test(k) && v > 0).sort((a,b) => b[1]-a[1]).slice(0,5);

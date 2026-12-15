@@ -906,7 +906,7 @@ export class TypingWorldApp {
             国名・食べ物・学校・日常会話・ことわざなど、多彩な問題でタイピングを学ぼう！
           </p>
           ${this.trainingError?`<p role="alert" style="color:#fca5a5">${escapeHtml(this.trainingError)}</p>`:''}
-          <label class="academy-category">問題ジャンル <select id="academy-category" class="form-input"><option value="">すべて</option>${Object.entries(CATEGORY_LABELS).map(([k,v])=>`<option value="${k}" ${this.category===k?'selected':''}>${v}</option>`).join('')}</select></label>
+          <label class="academy-category">問題ジャンル <select id="academy-category" class="form-input"><option value="">すべて</option>${Object.entries(CATEGORY_LABELS).filter(([k])=>k!=='ENGLISH').map(([k,v])=>`<option value="${k}" ${this.category===k?'selected':''}>${v}</option>`).join('')}</select></label>
           <div class="submode-bar">
             <button class="rpg-btn rpg-btn-sky" data-start-mode="WORD">単語トレーニング（6問）</button>
             <button class="rpg-btn" data-start-mode="SENTENCE">長文トレーニング（5問）</button>

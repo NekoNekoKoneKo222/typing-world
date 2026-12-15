@@ -1,5 +1,5 @@
 import { lessonQuestions } from '../../../shared/constants/evolution.js';
-import { selectLearningQuestions } from '../../../shared/constants/learningQuestions.js';
+import { selectLearningQuestions, isJapaneseQuestion } from '../../../shared/constants/learningQuestions.js';
 import {
   GAME_MODES,
   INITIAL_ANNOUNCEMENTS,
@@ -90,7 +90,7 @@ class ApiClient {
   getEventBanner():EventBannerInfo{return this.data.banner;}
   getMaintenanceState():MaintenanceState{return this.data.maintenance;}
   getQuestions(mode:string,weakKeys:Record<string,number>,category?:TypingQuestion['category']):TypingQuestion[]{if(mode==='HOME'||mode==='PRACTICAL')return lessonQuestions(mode);const all:TypingQuestion[]=this.data?.questions??INITIAL_TYPING_QUESTIONS;const pool=category?all.filter(q=>q.category===category):all;return pool.length?selectLearningQuestions(pool,mode,weakKeys):[];}
-  listAllQuestions():TypingQuestion[]{return this.data.questions;}
+  listAllQuestions():TypingQuestion[]{return (this.data?.questions??INITIAL_TYPING_QUESTIONS).filter(isJapaneseQuestion);}
   getRankings(scope:RankingScope='GLOBAL',sort:RankingSortBy='CPM'):RankingEntry[]{return this.data?.rankings[scope+':'+sort]??[];}
   listPublicRooms():OnlineRoomInfo[]{return this.data?.rooms??[];}
   getFriends():FriendEntry[]{return this.data?.friends??[];}
