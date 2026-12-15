@@ -1,10 +1,6 @@
 import { TypingWorldApp } from '../client/src/App.js';
 
 async function bootstrap(): Promise<void> {
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready.catch(() => {});
-  }
-
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   const overlay = document.getElementById('app-overlay') as HTMLElement | null;
 

@@ -3,7 +3,7 @@ const tracks = new Set<HTMLAudioElement>();
 const Howler: {ctx?:AudioContext;mute:(muted:boolean)=>void} = {mute(muted){for(const a of tracks)a.muted=muted;}};
 class Howl {
   private audio: HTMLAudioElement;
-  constructor(options:{src:string[];loop?:boolean;volume:number}){this.audio=new Audio('/'+options.src[0]);this.audio.loop=!!options.loop;this.audio.volume=options.volume;tracks.add(this.audio);}
+  constructor(options:{src:string[];loop?:boolean;volume:number}){this.audio=new Audio();this.audio.preload=options.loop?'none':'auto';this.audio.src='/'+options.src[0];this.audio.loop=!!options.loop;this.audio.volume=options.volume;tracks.add(this.audio);}
   play(){if(!this.audio.loop)this.audio.currentTime=0;void this.audio.play().catch(()=>{});}
   stop(){this.audio.pause();this.audio.currentTime=0;}
 }
@@ -17,6 +17,7 @@ class SoundManager {
   private currentTrack: BgmTrack = 'none';
   private muted = false;
   private unlocked = false;
+  private lastKeySfx=0;
 
   // Web Audio API 16-bit Chiptune Synthesizer for enhanced Battle SFX
   private synthCtx: AudioContext | null = null;
@@ -189,6 +190,7 @@ class SoundManager {
 
   public playSfx(name: SfxName): void {
     if (this.muted || !this.unlocked) return;
+    if(name==='key_ok'||name==='key_miss'){const now=performance.now();if(now-this.lastKeySfx<65)return;this.lastKeySfx=now;}
     this.ensureInit();
     this.sfx?.[name]?.play();
   }

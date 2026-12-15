@@ -7,7 +7,7 @@
     "node": "22.x"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.client.json && node scripts/clean-client.mjs && tsc -p tsconfig.server.json",
+    "build": "tsc -p tsconfig.client.json && node scripts/clean-client.mjs && esbuild src/main.ts --bundle --minify --platform=browser --target=es2020 --outfile=dist/src/main.js && tsc -p tsconfig.server.json",
     "start": "node server-build/server/src/index.js",
     "dev": "npm run build && npm start",
     "test": "node --test tests/*.test.mjs"
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "typescript": "^5.7.3",
-    "@types/node": "^22.10.0"
+    "@types/node": "^22.10.0",
+    "esbuild": "0.25.0"
   }
 }

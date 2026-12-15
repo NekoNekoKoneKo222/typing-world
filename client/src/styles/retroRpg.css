@@ -844,3 +844,8 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* Fast typing: reserve highlight span and avoid touch double-tap zoom on controls. */
+button,.chip-btn,.rpg-btn { touch-action: manipulation; }
+.romaji-box,.prompt-kana,.prompt-display-jp { contain: layout style; }
+.romaji-next:empty { display:none; }

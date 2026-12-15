@@ -1,3 +1,4 @@
+import { setTypingSpans } from '../services/typingHud.js';
 import {
   BATTLE_DEFENSE_WORDS,
   BATTLE_HEAVY_SENTENCES,
@@ -906,18 +907,16 @@ export class GameCenterController {
 
     if (elKana) {
       const remKana = maskQuiz ? '●'.repeat(d.remainingKana.length) : d.remainingKana;
-      elKana.innerHTML = `<span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(remKana)}</span>`;
+      setTypingSpans(elKana, [['kana-done',d.typedKana],['kana-todo',remKana]]);
     }
     if (elRomaji) {
       if (maskQuiz) {
         const maskedRem = '•'.repeat(Math.max(0, d.remainingRomaji.length));
-        elRomaji.innerHTML = `<span class="romaji-done">${escapeHtml(d.typedRomaji)}</span><span class="romaji-todo">${escapeHtml(maskedRem)}</span>`;
+        setTypingSpans(elRomaji, [['romaji-done',d.typedRomaji],['romaji-todo',maskedRem]]);
       } else {
         const nextChar = d.remainingRomaji.slice(0, 1);
         const rest = d.remainingRomaji.slice(1);
-        elRomaji.innerHTML = `<span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${
-          nextChar ? `<span class="romaji-next">${escapeHtml(nextChar)}</span>` : ''
-        }<span class="romaji-todo">${escapeHtml(rest)}</span>`;
+        setTypingSpans(elRomaji, [['romaji-done',d.typedRomaji],['romaji-next',nextChar],['romaji-todo',rest]]);
       }
     }
 

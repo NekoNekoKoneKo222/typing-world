@@ -176,6 +176,11 @@ export class WorldCanvasRenderer {
   private survivalEnemies: SurvivalEnemyVisual[] = [];
 
   private resizeHandler: () => void;
+  private sceneCache = document.createElement('canvas');
+  private sceneCacheKey='';
+  private sceneCacheTime=-1;
+  private lastHitFx=0;
+  private vignette: CanvasGradient|null=null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -230,7 +235,7 @@ export class WorldCanvasRenderer {
   }
 
   public resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     this.canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -244,19 +249,21 @@ export class WorldCanvasRenderer {
     this.buffer.width = this.bufW;
     this.buffer.height = this.bufH;
     this.bctx.imageSmoothingEnabled = false;
+    this.sceneCache.width=this.bufW;this.sceneCache.height=this.bufH;this.sceneCacheKey='';
+    this.vignette=this.ctx.createLinearGradient(0,0,0,h);this.vignette.addColorStop(0,'rgba(12,18,34,0.24)');this.vignette.addColorStop(0.5,'rgba(12,18,34,0.03)');this.vignette.addColorStop(1,'rgba(12,18,34,0.30)');
   }
 
   public start(): void {
     if (this.rafId !== null) return;
     this.lastTs = performance.now();
     const loop = (ts: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
-      this.lastTs = ts;
-      if (!this.paused) {
-        this.step(dt);
-      }
-      this.render();
       this.rafId = requestAnimationFrame(loop);
+      if(document.hidden || this.paused){this.lastTs=ts;return;}
+      const elapsed=ts-this.lastTs;
+      // 30 FPS animation budget; keyboard handling and game timers are independent.
+      if(elapsed<31)return;
+      const dt=Math.min(0.1,Math.max(0.001,elapsed/1000));this.lastTs=ts;
+      this.step(dt);this.render();
     };
     this.rafId = requestAnimationFrame(loop);
   }
@@ -314,6 +321,7 @@ export class WorldCanvasRenderer {
   }
 
   public triggerTypingHit(combo: number): void {
+    const now=performance.now();if(combo%10!==0&&now-this.lastHitFx<80)return;this.lastHitFx=now;
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.heroAttackTimer = Math.max(this.heroAttackTimer, 0.22);
@@ -341,7 +349,7 @@ export class WorldCanvasRenderer {
       trailAccum: 0,
     });
 
-    const burstCount = combo >= 20 ? 14 : combo >= 10 ? 11 : 8;
+    const burstCount = combo >= 20 ? 7 : combo >= 10 ? 5 : 3;
     this.spawnBurst(targetX, targetY, boltColor, burstCount, {
       speedMin: 26,
       speedMax: 68,
@@ -778,8 +786,9 @@ export class WorldCanvasRenderer {
     const secondary = opts?.secondaryColor ?? '#fef08a';
 
     // Cap particle pool for smooth 60fps on mobile devices
-    if (this.particles.length > 180) {
-      this.particles.splice(0, this.particles.length - 140);
+    count=Math.min(count,16);
+    if (this.particles.length + count > 100) {
+      this.particles.splice(0, this.particles.length + count - 100);
     }
 
     for (let i = 0; i < count; i++) {
@@ -1111,6 +1120,11 @@ export class WorldCanvasRenderer {
     }
   }
 
+  private drawCachedScene(ctx:CanvasRenderingContext2D,w:number,h:number,draw:(c:CanvasRenderingContext2D,w:number,h:number,t:number)=>void):void {
+    const frame=Math.floor(this.elapsed*8);
+    if(this.sceneCacheKey!==this.mode||this.sceneCacheTime!==frame){const c=this.sceneCache.getContext('2d')!;c.imageSmoothingEnabled=false;c.clearRect(0,0,w,h);draw(c,w,h,this.elapsed);this.sceneCacheKey=this.mode;this.sceneCacheTime=frame;}
+    ctx.drawImage(this.sceneCache,0,0);
+  }
   public render(): void {
     const bctx = this.bctx;
     const bw = this.bufW;
@@ -1224,11 +1238,7 @@ export class WorldCanvasRenderer {
     ctx.drawImage(this.buffer, 0, 0, bw, bh, shakeX - pad, shakeY - pad, w + pad * 2, h + pad * 2);
 
     // Subtle vignette for HUD readability
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, 'rgba(12, 18, 34, 0.24)');
-    grad.addColorStop(0.5, 'rgba(12, 18, 34, 0.03)');
-    grad.addColorStop(1, 'rgba(12, 18, 34, 0.30)');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = this.vignette ?? '#00000000';
     ctx.fillRect(0, 0, w, h);
 
     // Impact screen flash (gold/cyan/white)
@@ -1290,7 +1300,7 @@ export class WorldCanvasRenderer {
   }
 
   private renderTownEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
-    renderTownScene(bctx, bw, bh, this.elapsed);
+    this.drawCachedScene(bctx,bw,bh,renderTownScene);
 
     const birdFrame = this.atlas.birdFrames[Math.floor(this.elapsed * 5) % 2];
     const bird1X = ((this.elapsed * 18 + 20) % (bw + 40)) - 20;
@@ -1322,7 +1332,7 @@ export class WorldCanvasRenderer {
   }
 
   private renderDojoEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
-    renderDojoScene(bctx, bw, bh, this.elapsed);
+    this.drawCachedScene(bctx,bw,bh,renderDojoScene);
 
     const groundY = Math.round(bh * 0.88);
     const lunge =
@@ -1359,7 +1369,7 @@ export class WorldCanvasRenderer {
   }
 
   private renderRaceEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
-    renderRaceScene(bctx, bw, bh, this.elapsed);
+    this.drawCachedScene(bctx,bw,bh,renderRaceScene);
 
     const trackTopY = Math.round(bh * 0.44);
     const trackH = Math.round(bh * 0.50);
@@ -1401,7 +1411,7 @@ export class WorldCanvasRenderer {
   }
 
   private renderBattleEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
-    renderBattleScene(bctx, bw, bh, this.elapsed);
+    this.drawCachedScene(bctx,bw,bh,renderBattleScene);
 
     const groundY = Math.round(bh * 0.88);
     const lunge =
@@ -1460,7 +1470,7 @@ export class WorldCanvasRenderer {
   }
 
   private renderSurvivalEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
-    renderSurvivalScene(bctx, bw, bh, this.elapsed);
+    this.drawCachedScene(bctx,bw,bh,renderSurvivalScene);
 
     const groundY = Math.round(bh * 0.56);
     const fieldH = bh - groundY;
@@ -1510,7 +1520,7 @@ export class WorldCanvasRenderer {
   }
 
   private renderQuizEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
-    renderQuizScene(bctx, bw, bh, this.elapsed);
+    this.drawCachedScene(bctx,bw,bh,renderQuizScene);
 
     const groundY = Math.round(bh * 0.88);
     const heroX = Math.round(bw * 0.22);

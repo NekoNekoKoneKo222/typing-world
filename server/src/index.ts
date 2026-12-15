@@ -1,3 +1,5 @@
+import { gzip, gzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -24,9 +26,11 @@ let queue=Promise.resolve();
 const limits=new Map<string,{n:number;until:number}>();
 function rate(key:string,max:number,ms:number){const now=Date.now();let x=limits.get(key);if(!x||x.until<now){x={n:0,until:now+ms};limits.set(key,x);}return ++x.n<=max;}
 setInterval(()=>{for(const [k,v] of limits)if(v.until<Date.now())limits.delete(k);},60000).unref();
-function json(res:http.ServerResponse,status:number,value:unknown){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));}
+function json(res:http.ServerResponse,status:number,value:unknown){const body=JSON.stringify(value);const headers:Record<string,string>={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Accept-Encoding'};if(body.length>1024&&String(res.req.headers['accept-encoding']||'').split(',').some(v=>/^\s*gzip(?:\s*;\s*q=(?!0(?:\.0*)?(?:\s|$))[^,]+)?\s*$/i.test(v))){gzip(body,{level:3},(err,compressed)=>{if(!err)headers['Content-Encoding']='gzip';res.writeHead(status,headers);res.end(err?body:compressed);});return;}res.writeHead(status,headers);res.end(body);}
 function validate(v:any,depth=0){if(depth>8)throw Error('入力が不正です。');if(typeof v==='number'&&(!Number.isFinite(v)||v<0||v>3600000))throw Error('数値が不正です。');if(typeof v==='string'&&v.length>512)throw Error('文字が長すぎます。');if(v&&typeof v==='object'){for(const [k,x] of Object.entries(v)){if(['__proto__','constructor','prototype'].includes(k))throw Error('入力が不正です。');validate(x,depth+1);}}}
 const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.wav':'audio/wav','.ttf':'font/ttf','.png':'image/png','.svg':'image/svg+xml'};
+const staticCache=new Map<string,{bytes:Buffer;etag:string;zip?:Buffer}>();
+let cacheBytes=0;
 const server=http.createServer(async(req,res)=>{try{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
 const url=new URL(req.url||'/','http://localhost');
@@ -39,7 +43,7 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
  const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress||'').split(',').pop()?.trim()||'';
  const auth=method==='login'||method==='registerWithClass';if(auth&&!rate('auth:'+ip,25,60000)){json(res,429,{error:'しばらくしてから再試行してください。'});return;}
  const task=queue.then(async()=>{
-  const previous=JSON.stringify(game.dump());try{
+  const previous=volatile.has(method)||method==='logout'?null:JSON.stringify(game.dump());try{
    if(method==='logout'){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,200,{result:null});return;}
    const token=String(req.headers.authorization||'').replace(/^Bearer /,'')||cookieToken(req);const identity=verifySessionToken(token);game.selectUser(auth?null:identity?.userId||null);
    if(!auth&&!game.getActiveUser()?.isActive){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,401,{error:'ログインが必要です。'});return;}
@@ -48,8 +52,8 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
    if(method==='submitPartyOrEventSession'&&(!args[0]||args[0].cpm>1200||args[0].accuracy>100||args[0].score>50000))throw Error('スコアが不正です。');
    if(method==='completeLifeActivity'&&(args[1]>200||args[2]>1200))throw Error('スコアが不正です。');
    if(method==='completeAdventureEncounter'&&(args[2]>1200||args[3]>100))throw Error('スコアが不正です。');
-   const result=method==='snapshot'?null:await (game as any)[method](...args);const snapshot=game.snapshot();if(!volatile.has(method))await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
-  }catch(e:any){game.restore(JSON.parse(previous));json(res,400,{error:e instanceof Error?e.message:'処理に失敗しました。'});}finally{game.selectUser(null);}
+   const result=method==='snapshot'?null:await (game as any)[method](...args);const compact=body.compact===true&&['roomInfo','updateRoomProgress'].includes(method);const snapshot=compact?undefined:game.snapshot();if(!volatile.has(method))await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
+  }catch(e:any){if(previous!==null)game.restore(JSON.parse(previous));json(res,400,{error:e instanceof Error?e.message:'処理に失敗しました。'});}finally{game.selectUser(null);}
  });queue=task.catch(()=>{});await task;return;
 }
 if(req.method!=='GET'&&req.method!=='HEAD'){json(res,405,{error:'Method not allowed'});return;}
@@ -57,6 +61,6 @@ let rel=url.pathname==='/'||url.pathname==='/admin'?'index.html':decodeURICompon
 if(!(rel==='index.html'||(rel.startsWith('dist/client/')||rel.startsWith('dist/src/')||rel.startsWith('dist/shared/'))||rel.startsWith('assets/')||rel==='client/src/styles/retroRpg.css')){json(res,404,{error:'Not found'});return;}
 if(rel.split('/').some(part=>part==='..'||part==='.')||rel.includes('\\')){json(res,404,{error:'Not found'});return;}
 const target=path.resolve(root,rel);if(!target.startsWith(root+path.sep)||!mime[path.extname(target)]){json(res,404,{error:'Not found'});return;}
-try{const bytes=await fs.readFile(target);res.writeHead(200,{'Content-Type':mime[path.extname(target)],'Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:bytes);}catch{json(res,404,{error:'Not found'});}
+try{let item=staticCache.get(target);const ext=path.extname(target);if(!item){const bytes=await fs.readFile(target);item={bytes,etag:'"'+createHash('sha256').update(bytes).digest('base64url')+'"'};if(['.js','.css','.html','.svg'].includes(ext)&&bytes.length>512)item.zip=gzipSync(bytes,{level:5});const size=bytes.length+(item.zip?.length??0);if(cacheBytes+size<=24*1024*1024){staticCache.set(target,item);cacheBytes+=size;}}const acceptGzip=String(req.headers['accept-encoding']||'').split(',').some(v=>v.trim()==='gzip');const zipped=!!item.zip&&acceptGzip;const etag=zipped?'W/'+item.etag:item.etag;const headers:Record<string,string|number>={'Content-Type':mime[ext],'Cache-Control':rel.startsWith('assets/')?'public, max-age=86400':'public, max-age=0, must-revalidate','ETag':etag,'Vary':'Accept-Encoding'};if(req.headers['if-none-match']===etag){res.writeHead(304,headers);res.end();return;}let bytes=zipped?item.zip!:item.bytes;if(zipped)headers['Content-Encoding']='gzip';if(ext==='.wav'){headers['Accept-Ranges']='bytes';const range=String(req.headers.range||'');const m=/^bytes=(\d*)-(\d*)$/.exec(range);if(m&&(m[1]||m[2])){const start=m[1]?Number(m[1]):Math.max(0,bytes.length-Number(m[2]));const end=m[1]&&m[2]?Math.min(bytes.length-1,Number(m[2])):bytes.length-1;if(start>end||start>=bytes.length){res.writeHead(416,{'Content-Range':'bytes */'+bytes.length});res.end();return;}headers['Content-Range']=`bytes ${start}-${end}/${bytes.length}`;bytes=bytes.subarray(start,end+1);headers['Content-Length']=bytes.length;res.writeHead(206,headers);res.end(req.method==='HEAD'?undefined:bytes);return;}}headers['Content-Length']=bytes.length;res.writeHead(200,headers);res.end(req.method==='HEAD'?undefined:bytes);}catch{json(res,404,{error:'Not found'});}
 }catch{if(!res.headersSent)json(res,500,{error:'サーバーエラー'});else res.end();}});
 server.listen(Number(process.env.PORT||3001),'0.0.0.0',()=>console.log('Typing World ready'));

@@ -1,3 +1,4 @@
+import { setTypingSpans } from '../services/typingHud.js';
 import { RomajiTypingFSM } from '../../../shared/typing/romajiEngine.js';
 import type {
   OnlineRoomInfo,
@@ -64,6 +65,8 @@ export class OnlineModeController {
   private tickTimer: number | null = null;
   private pollTimer:number|null=null;
   private polling=false;
+  private boardSignature='';
+  private boardElement:Element|null=null;
   private active=false;
   private lastMatchStart=0;
   private myId(){return apiClient.getActiveUser()?.userId;}
@@ -334,14 +337,12 @@ export class OnlineModeController {
 
     if (elP && q) elP.textContent = q.display;
     if (elK) {
-      elK.innerHTML = `<span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>`;
+      setTypingSpans(elK, [['kana-done',d.typedKana],['kana-todo',d.remainingKana]]);
     }
     if (elR) {
       const next = d.remainingRomaji.slice(0, 1);
       const rest = d.remainingRomaji.slice(1);
-      elR.innerHTML = `<span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${
-        next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''
-      }<span class="romaji-todo">${escapeHtml(rest)}</span>`;
+      setTypingSpans(elR, [['romaji-done',d.typedRomaji],['romaji-next',next],['romaji-todo',rest]]);
     }
     if (elT) {
       elT.textContent =
@@ -349,7 +350,9 @@ export class OnlineModeController {
           ? `ボスHP ${this.bossHp}/${this.bossMaxHp} ／ 残り ${Math.ceil(this.timeLeftSec)}秒`
           : `残り ${Math.ceil(this.timeLeftSec)}秒 ／ 進捗 ${this.matchQIdx}/${this.matchTargetWords}`;
     }
-    if (elB) {
+    const signature=this.activeRoom.participants.map(p=>p.id+':'+Math.round(p.progress)).join('|');
+    if (elB && (elB!==this.boardElement||signature!==this.boardSignature)) {
+      this.boardElement=elB;this.boardSignature=signature;
       elB.innerHTML = this.activeRoom.participants
         .map(
           (p) => `

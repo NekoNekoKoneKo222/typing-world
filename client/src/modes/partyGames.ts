@@ -1,3 +1,4 @@
+import { setTypingSpans } from '../services/typingHud.js';
 import {
   PARTY_MINIGAMES,
   SEASONAL_EVENTS,
@@ -337,12 +338,12 @@ export class PartyEventsController {
 
     if (elP && p) elP.textContent = p.display;
     if (elK) {
-      elK.innerHTML = `<span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>`;
+      setTypingSpans(elK, [['kana-done',d.typedKana],['kana-todo',d.remainingKana]]);
     }
     if (elR) {
       const next = d.remainingRomaji.slice(0, 1);
       const rest = d.remainingRomaji.slice(1);
-      elR.innerHTML = `<span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''}<span class="romaji-todo">${escapeHtml(rest)}</span>`;
+      setTypingSpans(elR, [['romaji-done',d.typedRomaji],['romaji-next',next],['romaji-todo',rest]]);
     }
     if (elInfo) {
       let extra = '';

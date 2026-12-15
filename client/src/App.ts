@@ -1,3 +1,4 @@
+import { setTypingSpans } from './services/typingHud.js';
 import {
   GAME_MODES,
 } from '../../shared/constants/gameModes.js';
@@ -138,6 +139,7 @@ export class TypingWorldApp {
   }
 
   public async mount(): Promise<void> {
+    this.render();
     await apiClient.init();
     if (apiClient.getActiveUser()) {
       try { await this.enterLobby(); } catch { this.view='auth'; }
@@ -356,7 +358,7 @@ export class TypingWorldApp {
     }
 
     this.syncWindowGameState();
-    this.updateLiveTypingDom();
+    this.scheduleTypingHud();
   }
 
   private async finishTrainingRun(): Promise<void> {
@@ -389,6 +391,8 @@ export class TypingWorldApp {
     this.render();
   }
 
+  private hudFrame=0;
+  private scheduleTypingHud():void { if(this.hudFrame)return;this.hudFrame=requestAnimationFrame(()=>{this.hudFrame=0;if(this.trainingRunning&&this.view==='training')this.updateLiveTypingDom();}); }
   private updateLiveTypingDom(): void {
     if (!this.fsm) return;
     const state = this.fsm.getDisplayState();
@@ -406,14 +410,12 @@ export class TypingWorldApp {
 
     if (elPrompt && q) elPrompt.textContent = q.display;
     if (elKana) {
-      elKana.innerHTML = `<span class="kana-done">${escapeHtml(state.typedKana)}</span><span class="kana-todo">${escapeHtml(state.remainingKana)}</span>`;
+      setTypingSpans(elKana, [['kana-done',state.typedKana],['kana-todo',state.remainingKana]]);
     }
     if (elRomaji) {
       const nextChar = state.remainingRomaji.slice(0, 1);
       const rest = state.remainingRomaji.slice(1);
-      elRomaji.innerHTML = `<span class="romaji-done">${escapeHtml(state.typedRomaji)}</span>${
-        nextChar ? `<span class="romaji-next">${escapeHtml(nextChar)}</span>` : ''
-      }<span class="romaji-todo">${escapeHtml(rest)}</span>`;
+      setTypingSpans(elRomaji, [['romaji-done',state.typedRomaji],['romaji-next',nextChar],['romaji-todo',rest]]);
     }
     if (elCpm) elCpm.textContent = String(this.computeLiveCpm());
     if (elAcc) elAcc.textContent = `${acc}%`;

@@ -58,10 +58,12 @@ export type { LobbyBootstrapData } from '../../../server/src/gameService.js';
 class ApiClient {
   
   private data: any = null;
+  private lastSnapshot=0;
+  private refreshTask:Promise<void>|null=null;
   private async call(method:string,args:unknown[]=[]): Promise<any> {
-    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args})});
+    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress'].includes(method)})});
     let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) throw new Error(payload.error || 'サーバーとの通信に失敗しました。');
-    if(payload.snapshot) this.data=payload.snapshot;
+    if(payload.snapshot){this.data=payload.snapshot;this.lastSnapshot=Date.now();}
     
     return payload.result;
   }
@@ -69,8 +71,8 @@ class ApiClient {
   async login(...args:Parameters<GameService['login']>):Promise<Awaited<ReturnType<GameService['login']>>> {return this.call('login',args);}
   async registerWithClass(...args:Parameters<GameService['registerWithClass']>):Promise<Awaited<ReturnType<GameService['registerWithClass']>>> {return this.call('registerWithClass',args);}
   async logout(){ await this.call('logout'); this.data=null; }
-  async refresh(){await this.call('snapshot');}
-  async getLobbyBootstrap():Promise<import('../../../server/src/gameService.js').LobbyBootstrapData>{await this.refresh();const d=this.data;return {profile:d.user.profile,stats:d.user.stats,modes:GAME_MODES,announcements:d.announcements,eventBanner:d.banner,activeEvent:d.event,maintenance:d.maintenance,rankings:this.getRankings(),onlineCount:d.onlineCount,connectionMode:'online',worldProgress:d.progress};}
+  async refresh(){if(!this.refreshTask)this.refreshTask=this.call('snapshot').then(()=>{}).finally(()=>{this.refreshTask=null;});await this.refreshTask;}
+  async getLobbyBootstrap():Promise<import('../../../server/src/gameService.js').LobbyBootstrapData>{if(!this.data||Date.now()-this.lastSnapshot>5000)await this.refresh();const d=this.data;return {profile:d.user.profile,stats:d.user.stats,modes:GAME_MODES,announcements:d.announcements,eventBanner:d.banner,activeEvent:d.event,maintenance:d.maintenance,rankings:this.getRankings(),onlineCount:d.onlineCount,connectionMode:'online',worldProgress:d.progress};}
   getActiveUser(): {userId:string;profile:UserProfile;stats:TypingStatsSummary;role:UserRole}|null {return this.data?.user??null;}
   getWorldProgress():PlayerWorldProgress{return this.data.progress;}
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
