@@ -1,4 +1,4 @@
-import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
+import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { petLevel, petAffinity } from '../../../shared/constants/evolution.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import {
@@ -86,12 +86,13 @@ export class WorldModesController {
       this.render();
       return;
     }
-    if (e.key.length !== 1 || !/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+    if (e.key.length !== 1 || !/^[a-zA-Z]$/.test(e.key)) return;
     e.preventDefault();
     this.processChar(e.key.toLowerCase());
   }
 
   private processChar(ch: string): void {
+    if(!validTypingChar(ch))return;
     if (!this.fsm || !this.activeTypingKind) return;
     const outcome = this.fsm.handleKey(ch);
     if (outcome.hit) {

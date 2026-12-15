@@ -1,4 +1,4 @@
-import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
+import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import {
   BATTLE_DEFENSE_WORDS,
@@ -510,13 +510,14 @@ export class GameCenterController {
     }
 
     if (e.key.length !== 1) return;
-    if (!/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+    if (!/^[a-zA-Z]$/.test(e.key)) return;
 
     e.preventDefault();
     this.processTypingChar(e.key.toLowerCase());
   }
 
   private processTypingChar(char: string): void {
+    if(!validTypingChar(char))return;
     if (!this.running || !this.fsm) return;
     const outcome = this.fsm.handleKey(char);
 

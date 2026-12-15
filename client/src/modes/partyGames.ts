@@ -1,4 +1,4 @@
-import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
+import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import {
   PARTY_MINIGAMES,
@@ -108,7 +108,7 @@ export class PartyEventsController {
       this.render();
       return;
     }
-    if (e.key.length !== 1 || !/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+    if (e.key.length !== 1 || !/^[a-zA-Z]$/.test(e.key)) return;
     e.preventDefault();
     this.processChar(e.key.toLowerCase());
   }
@@ -221,6 +221,7 @@ export class PartyEventsController {
   }
 
   private processChar(ch: string): void {
+    if(!validTypingChar(ch))return;
     if (!this.fsm || !this.running || !this.activeGame) return;
     const outcome = this.fsm.handleKey(ch);
     if (outcome.hit) {

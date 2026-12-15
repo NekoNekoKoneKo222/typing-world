@@ -1,4 +1,4 @@
-import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
+import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import { RomajiTypingFSM } from '../../../shared/typing/romajiEngine.js';
 import type {
@@ -143,12 +143,13 @@ export class OnlineModeController {
       this.render();
       return;
     }
-    if (e.key.length !== 1 || !/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+    if (e.key.length !== 1 || !/^[a-zA-Z]$/.test(e.key)) return;
     e.preventDefault();
     this.processChar(e.key.toLowerCase());
   }
 
   private processChar(ch: string): void {
+    if(!validTypingChar(ch))return;
     if (!this.fsm || !this.matchRunning || !this.activeRoom) return;
     const outcome = this.fsm.handleKey(ch);
     const me = this.activeRoom.participants.find((p) => p.id===this.myId());

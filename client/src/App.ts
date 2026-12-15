@@ -1,4 +1,4 @@
-import { bindTypingInput, validTypingKey } from './services/typingInput.js';
+import { bindTypingInput, validTypingKey, validTypingChar } from './services/typingInput.js';
 import { petLevel, petAffinity } from '../../shared/constants/evolution.js';
 import type { TypingSessionSubmission } from '../../shared/types/index.js';
 import { CATEGORY_LABELS, EXAM_LEVELS, EXAM_SECONDS, examLabel, examRank } from '../../shared/constants/academy.js';
@@ -356,13 +356,14 @@ export class TypingWorldApp {
       return;
     }
     if (e.key.length !== 1) return;
-    if (!/^[a-zA-Z0-9\-,.!? ]$/.test(e.key)) return;
+    if (!/^[a-zA-Z]$/.test(e.key)) return;
 
     e.preventDefault();
     this.processTypingChar(e.key.toLowerCase());
   }
 
   private processTypingChar(char: string): void {
+    if(!validTypingChar(char))return;
     if (!this.fsm || !this.trainingRunning) return;
     if(['EXAM','GHOST'].includes(this.trainingSubMode)&&Date.now()-this.sessionStartMs>=EXAM_SECONDS*1000){void this.finishTrainingRun();return;}
     const outcome = this.fsm.handleKey(char);

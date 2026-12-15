@@ -173,6 +173,21 @@ export function tokenizeReading(reading: string): KanaToken[] {
   return tokens;
 }
 
+// Gameplay uses only ASCII letters. Punctuation and spaces are display-only;
+// a prolonged vowel mark is typed as the preceding vowel (e.g. コーヒー -> koohii).
+export function tokenizeGameReading(reading:string):KanaToken[]{
+  const result:KanaToken[]=[];
+  for(const token of tokenizeReading(reading)){
+    if(token.kana==='ー'){
+      const prev=result[result.length-1];const vowels=[...new Set((prev?.options??[]).map(x=>x.match(/[aeiou]$/)?.[0]).filter((x):x is string=>!!x))];
+      if(vowels.length)result.push({kana:token.kana,options:vowels});
+      continue;
+    }
+    const options=token.options.filter(x=>/^[a-z]+$/.test(x));if(options.length)result.push({...token,options});
+  }
+  return result;
+}
+
 export interface KeystrokeOutcome {
   hit: boolean;
   expectedKey: string;
@@ -203,7 +218,7 @@ export class RomajiTypingFSM {
   }
 
   public reset(reading: string): void {
-    this.tokens = tokenizeReading(reading);if(this.canonicalOnly)this.tokens=this.tokens.map(t=>({...t,options:t.options.slice(0,1)}));
+    this.tokens = tokenizeGameReading(reading);if(this.canonicalOnly)this.tokens=this.tokens.map(t=>({...t,options:t.options.slice(0,1)}));
     this.tokenIndex = 0;
     this.activeBuffer = '';
     this.committedRomaji = '';
