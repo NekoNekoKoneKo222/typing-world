@@ -183,10 +183,11 @@ export class WorldCanvasRenderer {
   private effectsEnabled=true;
   private skinColor='#38bdf8';
   private equippedPet='slime_mint';
+  private nukoImage:HTMLImageElement|null=null;
   private developerEffect=false;
   private tintedHeroes=new WeakMap<HTMLCanvasElement,BakedSprite>();
   public setEffects(enabled:boolean):void {this.effectsEnabled=enabled;}
-  public setCosmetics(color:string,pet:string,title:string):void {if(this.skinColor!==color){this.skinColor=color;this.tintedHeroes=new WeakMap();}this.equippedPet=pet;this.developerEffect=title==='title_developer_auth'||title==='title_developer_noauth';}
+  public setCosmetics(color:string,pet:string,title:string):void {if(this.skinColor!==color){this.skinColor=color;this.tintedHeroes=new WeakMap();}this.equippedPet=pet;if(pet==='pet_nuko'&&!this.nukoImage){this.nukoImage=new Image();this.nukoImage.src='/assets/pets/nuko.png';}this.developerEffect=title==='title_developer_auth'||title==='title_developer_noauth';}
   private heroSkin(sprite:BakedSprite):BakedSprite {if(this.skinColor==='#38bdf8')return sprite;const old=this.tintedHeroes.get(sprite.canvas);if(old)return old;const c=document.createElement('canvas');c.width=sprite.width;c.height=sprite.height;const ctx=c.getContext('2d')!;ctx.drawImage(sprite.canvas,0,0);const im=ctx.getImageData(0,0,c.width,c.height);const rgb=this.skinColor.slice(1).match(/../g)?.map(x=>parseInt(x,16))??[56,189,248];for(let i=0;i<im.data.length;i+=4){const [r,g,b]=[im.data[i],im.data[i+1],im.data[i+2]];if(im.data[i+3]&&b>r*1.2&&b>g*1.04&&b>70){const shade=Math.max(.25,b/255);for(let j=0;j<3;j++)im.data[i+j]=Math.round(rgb[j]*shade);}}ctx.putImageData(im,0,0);const result={...sprite,canvas:c};this.tintedHeroes.set(sprite.canvas,result);return result;}
   private drawDeveloperEffect(ctx:CanvasRenderingContext2D,x:number,y:number,scale:number):void {if(!this.developerEffect||!this.effectsEnabled||matchMedia('(prefers-reduced-motion: reduce)').matches)return;ctx.save();ctx.font='bold 7px monospace';ctx.textAlign='center';for(let i=0;i<10;i++){const side=i%2===0?-1:1;const t=(this.elapsed*.38+i*.173)%1;const px=Math.round(x+side*(13*scale+((i%3)*5))+Math.sin(t*6.28+i)*2);const py=Math.round(y-3-t*40*scale);ctx.globalAlpha=.65*Math.sin(t*Math.PI);ctx.lineWidth=2;ctx.strokeStyle='#08120c';const digit=i%3===0?'0':'1';ctx.strokeText(digit,px,py);ctx.fillStyle=i%4===0?'#143620':'#75b98b';ctx.fillText(digit,px,py);}ctx.restore();}
   private drawHero(ctx:CanvasRenderingContext2D,sprite:BakedSprite,x:number,y:number,scale:1|2,flip:boolean):void {this.drawDeveloperEffect(ctx,x,y,scale);this.drawSprite(ctx,this.heroSkin(sprite),x,y,scale,flip);}
@@ -1007,7 +1008,8 @@ export class WorldCanvasRenderer {
     flipX: boolean,
     speed = 3.8,
   ): void {
-    if(this.equippedPet==='pet_nuko'||this.equippedPet==='pet_cat'){this.drawCat(ctx,x,baseY,this.equippedPet==='pet_nuko');return;}
+    if(this.equippedPet==='pet_nuko'){const img=this.nukoImage;if(img?.complete&&img.naturalWidth){const size=24*scale;ctx.drawImage(img,Math.round(x-size/2),Math.round(baseY-size+2),size,size);}return;}
+    if(this.equippedPet==='pet_cat'){this.drawCat(ctx,x,baseY,false);return;}
     const hopCycle = (this.elapsed * speed) % Math.PI;
     const slimeHop = Math.round(Math.sin(hopCycle) * (scale === 2 ? 6 : 4));
     const slimeSprite =

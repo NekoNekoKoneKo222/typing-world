@@ -657,7 +657,7 @@ export class TypingWorldApp {
             <div class="hud-stat-pill">
               <span>${iconItem?.glyph ?? '🧙'} ${escapeHtml(p.displayName)}</span>
               <span style="font-size:11px; color:#fde047;">[${escapeHtml(p.title)}]</span>
-              <span style="font-size:11px; color:#94a3b8;">${petItem?.glyph ?? '🟢'} ${escapeHtml(petItem?.nameJa??'')}</span><span style="font-size:11px;color:${skinItem?.accentColor??'#38bdf8'}">${escapeHtml(skinItem?.nameJa??'')}</span>
+              <span style="font-size:11px; color:#94a3b8;">${p.petId==='pet_nuko'?'<img src="/assets/pets/nuko.png" alt="ぬこ" width="30" height="30" style="vertical-align:middle;object-fit:contain;image-rendering:pixelated">':petItem?.glyph??'🟢'} ${escapeHtml(petItem?.nameJa??'')}</span><span style="font-size:11px;color:${skinItem?.accentColor??'#38bdf8'}">${escapeHtml(skinItem?.nameJa??'')}</span>
             </div>
             <div class="hud-stat-pill">
               <span style="color:#fde047;">Lv.${p.level}</span>
