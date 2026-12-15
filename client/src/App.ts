@@ -671,7 +671,7 @@ export class TypingWorldApp {
     const p: UserProfile = data.profile;
     const petExp=data.worldProgress.petExp?.[p.petId]??0;
     const expPct = Math.min(100, Math.round((p.exp / Math.max(1, p.nextLevelExp)) * 100));
-    const groups=[{id:'learn',name:'学習',modes:['TRAINING','RANKING']},{id:'play',name:'対戦・ゲーム',modes:['PARTY','BATTLE','FRIENDS']},{id:'world',name:'冒険・生活',modes:['ADVENTURE','LIFE','QUESTS']},{id:'items',name:'コレクション',modes:['COLLECTION']},{id:'events',name:'イベント',modes:['WORLD']}].filter(g=>!apiClient.isSchoolMode()||g.id==='learn'||g.id==='items');if(!groups.some(g=>g.id===this.lobbyTab))this.lobbyTab='learn';const group=groups.find(g=>g.id===this.lobbyTab)!;
+    const groups=[{id:'learn',name:'学習',modes:['TRAINING','RANKING']},{id:'play',name:'対戦・ゲーム',modes:['PARTY','BATTLE','FRIENDS']},{id:'world',name:'冒険・生活',modes:['ADVENTURE','LIFE','QUESTS']},{id:'items',name:'コレクション',modes:['COLLECTION']},{id:'events',name:'イベント',modes:['WORLD']},{id:'news',name:'お知らせ',modes:[]},{id:'gifts',name:'プレゼント',modes:[]}].filter(g=>!apiClient.isSchoolMode()||['learn','items','news','gifts'].includes(g.id));if(!groups.some(g=>g.id===this.lobbyTab))this.lobbyTab='learn';const group=groups.find(g=>g.id===this.lobbyTab)!;
     const canAdmin = hasRolePermission(p.role, 'TEACHER');
     const iconItem = apiClient.getCosmetics().find((c) => c.id === p.iconId);
     const petItem = apiClient.getCosmetics().find((c) => c.id === p.petId);
@@ -726,10 +726,10 @@ export class TypingWorldApp {
             : ''
         }
 
-        <nav class="clean-nav interactive" aria-label="メインメニュー">${groups.map(g=>`<button class="clean-tab ${g.id===this.lobbyTab?'selected':''}" aria-pressed="${g.id===this.lobbyTab}" data-lobby-tab="${g.id}">${g.name}</button>`).join('')}</nav>
-        <section class="clean-main rpg-panel interactive"><h2>${group.name}</h2>
+        <div class="sidebar-layout"><nav class="clean-nav side-nav interactive" aria-label="メインメニュー"><span class="side-nav-heading">メニュー</span>${groups.map(g=>`<button class="clean-tab ${g.id===this.lobbyTab?'selected':''}" aria-pressed="${g.id===this.lobbyTab}" data-lobby-tab="${g.id}"><span class="side-tab-symbol" aria-hidden="true">${({learn:"学",play:"戦",world:"旅",items:"装",events:"祭",news:"報",gifts:"贈"} as Record<string,string>)[g.id]}</span><span>${g.name}</span>${g.id==='gifts'&&(data.worldProgress.gifts??[]).some(x=>!x.read)?'<span class="side-unread" aria-label="新着あり"></span>':''}</button>`).join('')}</nav><div class="sidebar-content">
+        <section class="clean-main rpg-panel interactive" ${['news','gifts'].includes(this.lobbyTab)?'hidden':''}><h2>${group.name}</h2>
         <div class="clean-mode-grid">${GAME_MODES.filter(m=>group.modes.includes(m.id)).map(m=>`<button class="mode-card clean-mode-card" data-mode-id="${m.id}"><span class="mode-en" style="color:${m.accentColor}">${m.iconGlyph} ${m.labelEn}</span><strong class="mode-ja">${escapeHtml(m.labelJa)}</strong><span class="mode-desc">${escapeHtml(m.shortDesc)}</span></button>`).join('')}${this.lobbyTab==='learn'?'<button class="mode-card clean-mode-card" data-mode-id="QUICK_FOCUS"><span class="mode-en">FOCUS</span><strong class="mode-ja">集中タイピング</strong><span class="mode-desc">演出なしで練習</span></button><button class="mode-card clean-mode-card" data-mode-id="QUICK_EXAM"><span class="mode-en">EXAM</span><strong class="mode-ja">タイピング検定</strong><span class="mode-desc">60秒で級・段に挑戦</span></button>':''}${this.lobbyTab==='play'?'<button class="mode-card clean-mode-card" data-mode-id="QUICK_PARTY"><span class="mode-en">PARTY</span><strong class="mode-ja">パーティーゲーム</strong><span class="mode-desc">6種類のミニゲーム</span></button>':''}</div></section>
-        <details id="lobby-extras" class="rpg-panel clean-extra interactive" ${this.lobbyExtrasOpen?'open':''}><summary>お知らせ・開催中のイベント</summary><section class="banner-row">
+        <details id="lobby-extras" class="rpg-panel clean-extra interactive" ${this.lobbyTab==='news'||this.lobbyTab==='events'?'open':'hidden'}><summary>お知らせ・開催中のイベント</summary><section class="banner-row">
           <div class="rpg-panel event-banner interactive" style="border-color:${data.activeEvent.themeColor};">
             <div>
               <div style="display:flex; align-items:center; gap:8px; margin-bottom:3px;">
@@ -760,10 +760,10 @@ export class TypingWorldApp {
           </div>
         </section></details>
 
-        ${apiClient.isSchoolMode()?'<div class="rpg-panel interactive">授業モード：学習を中心に利用できます。</div>':''}
-        ${(()=>{const e=apiClient.getCustomEvent();return e?`<section class="rpg-panel interactive" style="padding:12px"><h3>${escapeHtml(e.name)}</h3><p>検定60秒大会 / 目標 ${e.targetCpm} CPM / 正答率90%以上 / ${escapeHtml(new Date(e.endsAt).toLocaleString('ja-JP'))}まで</p>${e.results.slice(0,10).map((r,i)=>`<div>${i+1}. ${escapeHtml(r.name)} ${r.cpm} CPM</div>`).join('')}</section>`:'';})()}
-        <details id="lobby-gifts" class="rpg-panel clean-extra interactive" ${this.giftOpen?'open':''}><summary>プレゼントボックス (${(data.worldProgress.gifts??[]).filter(g=>!g.read).length}件の新着)</summary>${(data.worldProgress.gifts??[]).map(g=>`<div>${escapeHtml(apiClient.getCosmetics().find(c=>c.id===g.itemId)?.nameJa??g.itemId)} / ${escapeHtml(g.from)} / ${escapeHtml(new Date(g.at).toLocaleDateString('ja-JP'))}</div>`).join('')||'プレゼントはありません'}<button id="gift-read" class="rpg-btn">確認済みにする</button></details>
-
+        ${apiClient.isSchoolMode()&&this.lobbyTab==='learn'?'<div class="rpg-panel interactive" style="padding:12px">授業モード：学習を中心に利用できます。</div>':''}
+        ${(()=>{const e=apiClient.getCustomEvent();return e&&['events','news'].includes(this.lobbyTab)?`<section class="rpg-panel interactive" style="padding:12px"><h3>${escapeHtml(e.name)}</h3><p>検定60秒大会 / 目標 ${e.targetCpm} CPM / 正答率90%以上 / ${escapeHtml(new Date(e.endsAt).toLocaleString('ja-JP'))}まで</p>${e.results.slice(0,10).map((r,i)=>`<div>${i+1}. ${escapeHtml(r.name)} ${r.cpm} CPM</div>`).join('')}</section>`:'';})()}
+        <details id="lobby-gifts" class="rpg-panel clean-extra interactive" ${this.lobbyTab==='gifts'?'open':'hidden'}><summary>プレゼントボックス (${(data.worldProgress.gifts??[]).filter(g=>!g.read).length}件の新着)</summary>${(data.worldProgress.gifts??[]).map(g=>`<div>${escapeHtml(apiClient.getCosmetics().find(c=>c.id===g.itemId)?.nameJa??g.itemId)} / ${escapeHtml(g.from)} / ${escapeHtml(new Date(g.at).toLocaleDateString('ja-JP'))}</div>`).join('')||'プレゼントはありません'}<button id="gift-read" class="rpg-btn">確認済みにする</button></details>
+        </div></div>
       </div>
     `;
 
@@ -909,8 +909,7 @@ export class TypingWorldApp {
             国名・食べ物・学校・日常会話・ことわざなど、多彩な問題でタイピングを学ぼう！
           </p>
           ${this.trainingError?`<p role="alert" style="color:#fca5a5">${escapeHtml(this.trainingError)}</p>`:''}
-          <label class="academy-category">問題ジャンル <select id="academy-category" class="form-input"><option value="">すべて</option>${Object.entries(CATEGORY_LABELS).filter(([k])=>k!=='ENGLISH'&&k!=='KEYS').map(([k,v])=>`<option value="${k}" ${this.category===k?'selected':''}>${v}</option>`).join('')}</select></label>
-          <nav class="clean-nav training-nav" aria-label="練習の種類">${[['basic','基礎練習'],['advanced','チャレンジ'],['analysis','成績・分析']].map(([id,label])=>`<button class="clean-tab ${this.trainingTab===id?'selected':''}" aria-pressed="${this.trainingTab===id}" data-training-tab="${id}">${label}</button>`).join('')}</nav>
+          <div class="sidebar-layout dojo-sidebar"><nav class="clean-nav side-nav training-nav" aria-label="練習の種類"><span class="side-nav-heading">練習メニュー</span>${[['basic','基礎練習'],['advanced','チャレンジ'],['analysis','成績・分析']].map(([id,label])=>`<button class="clean-tab ${this.trainingTab===id?'selected':''}" aria-pressed="${this.trainingTab===id}" data-training-tab="${id}"><span>${label}</span></button>`).join('')}</nav><div class="sidebar-content"><label class="academy-category" ${this.trainingTab==='analysis'?'hidden':''}>問題ジャンル <select id="academy-category" class="form-input"><option value="">すべて</option>${Object.entries(CATEGORY_LABELS).filter(([k])=>k!=='ENGLISH'&&k!=='KEYS').map(([k,v])=>`<option value="${k}" ${this.category===k?'selected':''}>${v}</option>`).join('')}</select></label>
           ${this.trainingTab==='analysis'?'':`<div class="clean-training-grid">${(this.trainingTab==='basic'?[['WORD','単語練習','6問'],['SENTENCE','長文練習','5問'],['HOME','ホームポジション','基礎キー'],['WEAK_POINT','苦手キー克服','個別練習'],['PAIR','苦手な組み合わせ','個別練習'],['FOCUS','集中タイピング','最大20問']]:[['EXAM','タイピング検定','60秒'],['GHOST','ゴースト対戦','60秒'],['DAILY_TEST','デイリーテスト','8問'],['ENDLESS','エンドレス','時間無制限'],['PERFECT','パーフェクト','ミスなし挑戦'],['PRACTICAL','実践タイピング','日常文章']]).map(([id,label,desc])=>`<button class="clean-training-card" data-start-mode="${id}"><strong>${label}</strong><small>${desc}</small></button>`).join('')}</div>`}
           
           <div style="font-size:12px; color:#94a3b8;">
@@ -926,6 +925,7 @@ export class TypingWorldApp {
           ${this.researchHtml(stats)}
           <details class="academy-details"><summary>検定の合格基準（日本語中心）</summary><div class="academy-ranks">${EXAM_LEVELS.map(l=>`<div>${l.label}<br>${l.cpm} CPM / ${l.accuracy}%</div>`).join('')}</div></details>
           <details class="academy-details"><summary>キーボード弱点分析</summary><p>緑:95%以上 / 黄:85%以上 / 赤:85%未満 / 灰:未計測。入力間隔は前の入力からの時間です。</p><div class="academy-keyboard">${['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'].map(row=>`<div class="academy-keyrow">${[...row].map(k=>{const v=stats?.keyStats?.[k.toLowerCase()];const n=(v?.hits??0)+(v?.misses??0);const a=n?Math.round(100*v!.hits/n):null;const cls=a===null?'unknown':a>=95?'good':a>=85?'medium':'weak';return `<div class="academy-key ${cls}" title="${n}回 / 平均入力間隔 ${v?.intervalSamples?Math.round(v.intervalSumMs/v.intervalSamples)+'ms':'未計測'}"><b>${k}</b><small>${a===null?'—':a+'%'}</small></div>`;}).join('')}</div>`).join('')}</div></details></div>
+          </div></div>
         </div>
       `;
     }
