@@ -856,3 +856,9 @@ button,.chip-btn,.rpg-btn { touch-action: manipulation; }
 .tw-settings{display:grid;gap:16px;margin:16px 0}.tw-settings label{display:flex;align-items:center;justify-content:space-between;gap:12px}.tw-settings select{max-width:60%}.large-typing-text .prompt-display-jp{font-size:clamp(24px,4vw,42px)}.large-typing-text .romaji-box{font-size:clamp(18px,3vw,30px)}button:disabled{opacity:.55;cursor:not-allowed}
 
 .evo-chart{height:72px;display:flex;align-items:end;gap:2px;padding:4px;background:#152336;border-bottom:1px solid #65768d}.evo-chart div{flex:1;max-width:24px;background:#81b8a5;border-radius:2px}.academy-details h4{margin-top:8px}
+
+/* iPad Safari: apply the gesture policy to the entire interactive overlay, not only buttons. */
+html,body,#app-overlay,#app-overlay *{touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
+#game-canvas{touch-action:none;}
+#app-overlay button,#app-overlay [role="button"],#app-overlay .mode-card,#app-overlay .chip-btn,#app-overlay .rpg-btn{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+@media(pointer:coarse){#app-overlay input,#app-overlay textarea,#app-overlay select{font-size:16px!important;}}
