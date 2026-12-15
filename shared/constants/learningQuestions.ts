@@ -3357,7 +3357,7 @@ export function selectLearningQuestions(source: TypingQuestion[], mode: string, 
   if (mode === 'SENTENCE') pool = pool.filter(q => q.difficulty >= 2 && q.reading.length >= 10);
   if (!pool.length) pool = [...source];
   const shuffled = shuffleQuestions(pool);
-  if (mode === 'WEAK_POINT') {
+  if (mode === 'WEAK_POINT'||mode==='PAIR') {
     const weak = Object.entries(weakKeys).filter(([k,v]) => /^[a-z]$/i.test(k) && v > 0).sort((a,b) => b[1]-a[1]).slice(0,5);
     const score = (q: TypingQuestion) => { const text = keys(q); return weak.reduce((sum,[key,weight]) => sum + Math.min(20, weight) * [...text].filter(c=>c===key.toLowerCase()).length,0); };
     return shuffled.map(q=>({q,score:score(q)})).sort((a,b)=>b.score-a.score).map(x=>x.q);

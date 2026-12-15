@@ -1,3 +1,4 @@
+import { lessonQuestions } from '../../../shared/constants/evolution.js';
 import { selectLearningQuestions } from '../../../shared/constants/learningQuestions.js';
 import {
   GAME_MODES,
@@ -62,7 +63,7 @@ class ApiClient {
   private refreshTask:Promise<void>|null=null;
   private async call(method:string,args:unknown[]=[]): Promise<any> {
     const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress'].includes(method)})});
-    let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) throw new Error(payload.error || 'サーバーとの通信に失敗しました。');
+    let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) {const err=new Error(payload.error || 'サーバーとの通信に失敗しました。');Object.assign(err,{status:response.status});throw err;}
     if(payload.snapshot){this.data=payload.snapshot;this.lastSnapshot=Date.now();}
     
     return payload.result;
@@ -78,7 +79,7 @@ class ApiClient {
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
   getEventBanner():EventBannerInfo{return this.data.banner;}
   getMaintenanceState():MaintenanceState{return this.data.maintenance;}
-  getQuestions(mode:string,weakKeys:Record<string,number>,category?:TypingQuestion['category']):TypingQuestion[]{const all:TypingQuestion[]=this.data?.questions??INITIAL_TYPING_QUESTIONS;const pool=category?all.filter(q=>q.category===category):all;return pool.length?selectLearningQuestions(pool,mode,weakKeys):[];}
+  getQuestions(mode:string,weakKeys:Record<string,number>,category?:TypingQuestion['category']):TypingQuestion[]{if(mode==='HOME'||mode==='PRACTICAL')return lessonQuestions(mode);const all:TypingQuestion[]=this.data?.questions??INITIAL_TYPING_QUESTIONS;const pool=category?all.filter(q=>q.category===category):all;return pool.length?selectLearningQuestions(pool,mode,weakKeys):[];}
   listAllQuestions():TypingQuestion[]{return this.data.questions;}
   getRankings(scope:RankingScope='GLOBAL',sort:RankingSortBy='CPM'):RankingEntry[]{return this.data?.rankings[scope+':'+sort]??[];}
   listPublicRooms():OnlineRoomInfo[]{return this.data?.rooms??[];}
@@ -93,6 +94,7 @@ class ApiClient {
   async completeAdventureEncounter(...args:Parameters<GameService['completeAdventureEncounter']>):Promise<Awaited<ReturnType<GameService['completeAdventureEncounter']>>> {return this.call('completeAdventureEncounter',args);}
   async completeLifeActivity(...args:Parameters<GameService['completeLifeActivity']>):Promise<Awaited<ReturnType<GameService['completeLifeActivity']>>> {return this.call('completeLifeActivity',args);}
   async upgradeTownBuilding(...args:Parameters<GameService['upgradeTownBuilding']>):Promise<Awaited<ReturnType<GameService['upgradeTownBuilding']>>> {return this.call('upgradeTownBuilding',args);}
+  async favoritePet(id:string):Promise<boolean>{return this.call('favoritePet',[id]);}
   async giftCosmetic(...args:Parameters<GameService['giftCosmetic']>):Promise<ReturnType<GameService['giftCosmetic']>> {return this.call('giftCosmetic',args);}
   async buyOrEquipCosmetic(...args:Parameters<GameService['buyOrEquipCosmetic']>):Promise<Awaited<ReturnType<GameService['buyOrEquipCosmetic']>>> {return this.call('buyOrEquipCosmetic',args);}
   async submitPartyOrEventSession(...args:Parameters<GameService['submitPartyOrEventSession']>):Promise<Awaited<ReturnType<GameService['submitPartyOrEventSession']>>> {return this.call('submitPartyOrEventSession',args);}

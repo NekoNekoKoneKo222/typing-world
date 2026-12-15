@@ -1,3 +1,4 @@
+import { unlockEvolution } from '../../shared/constants/evolution.js';
 import { examRank, EXAM_SECONDS } from '../../shared/constants/academy.js';
 import { LEARNING_QUESTIONS, selectLearningQuestions } from '../../shared/constants/learningQuestions.js';
 import {
@@ -140,6 +141,8 @@ export class GameService {
   private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
   private questions: TypingQuestion[] = [...INITIAL_TYPING_QUESTIONS];
   private learningCatalogVersion = 2;
+  private growPet(user:StoredUser,correct:number,accuracy:number,durationMs:number):void {const prog=this.getWorldProgress();const pet=prog.equipped.pet;prog.petExp??={};prog.petExp[pet]=Math.min(250000,(prog.petExp[pet]??0)+correct);user.stats.totalCorrect=(user.stats.totalCorrect??0)+correct;if(accuracy===100&&correct>=20&&durationMs>=5000)user.stats.perfectRuns=(user.stats.perfectRuns??0)+1;for(const id of unlockEvolution(user.stats,prog))if(!prog.ownedCosmetics.includes(id))prog.ownedCosmetics.push(id);}
+  public favoritePet(id:string):boolean{const p=this.getWorldProgress();if(!p.ownedCosmetics.includes(id)||!COSMETIC_CATALOG.some(c=>c.id===id&&c.category==='PET'))throw Error('未所持のペットです');p.favoritePets??=[];if(p.favoritePets.includes(id)){p.favoritePets=p.favoritePets.filter(x=>x!==id);return false;}p.favoritePets.push(id);return true;}
   private recordLearning(user: StoredUser, mode: string, cpm: number, accuracy: number, durationMs: number, completedWords: number): void {
     const stats=user.stats;
     const prev=stats.measuredSessions ?? stats.totalSessions;
@@ -471,6 +474,7 @@ export class GameService {
     const user = this.getActiveUser();
     if (!user) throw new Error('ログインが必要です。');
 
+    if(sub.sessionId){if(!/^[a-z0-9-]{16,80}$/.test(sub.sessionId))throw Error('セッションIDが不正です');if(user.stats.submittedSessionIds?.includes(sub.sessionId))throw Error('SESSION_ALREADY_SAVED');}
     const durationMs = Math.max(1000, sub.durationMs);
     const correct = Math.max(0, sub.correctKeystrokes);
     const miss = Math.max(0, sub.missKeystrokes);
@@ -505,6 +509,10 @@ export class GameService {
     const leveledUp = this.applyRewards(user, expGained, coinsGained);
 
     if(sub.mode==='EXAM')user.stats.examRank=Math.max(user.stats.examRank??0,examRank(cpm,accuracy));
+    if(sub.mode==='GHOST')user.stats.ghostBest=Math.max(user.stats.ghostBest??0,correct);
+    if(sub.sessionId)user.stats.submittedSessionIds=[sub.sessionId,...(user.stats.submittedSessionIds??[])].slice(0,512);
+    if(sub.pairMisses){user.stats.pairMisses??={};for(const [pair,n] of Object.entries(sub.pairMisses)){if(/^[a-z]{2}$/.test(pair)&&Number.isInteger(n)&&n>0&&n<=miss)user.stats.pairMisses[pair]=(user.stats.pairMisses[pair]??0)+n;}}
+    this.growPet(user,correct,accuracy,durationMs);
     if(sub.keyStats){user.stats.keyStats??={};for(const [key,entry] of Object.entries(sub.keyStats)){const t=user.stats.keyStats[key]??={hits:0,misses:0,intervalSumMs:0,intervalSamples:0};t.hits+=entry.hits;t.misses+=entry.misses;t.intervalSumMs+=entry.intervalSumMs;t.intervalSamples+=entry.intervalSamples;}}
     this.recordLearning(user, sub.mode, cpm, accuracy, durationMs, sub.completedWords);
     user.stats.totalSessions += 1;
@@ -584,6 +592,7 @@ export class GameService {
     user.stats.bestCpm = Math.max(user.stats.bestCpm, cpm);
     user.stats.bestCombo = Math.max(user.stats.bestCombo, maxCombo);
     user.stats.bestModeScore = Math.max(user.stats.bestModeScore ?? 0, sub.score);
+    this.growPet(user,correct,accuracy,durationMs);
     for (const [k, cnt] of Object.entries(sub.weakKeys)) {
       user.stats.weakKeys[k] = (user.stats.weakKeys[k] ?? 0) + cnt;
     }

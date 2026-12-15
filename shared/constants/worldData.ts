@@ -297,6 +297,15 @@ export const LIFE_TYPING_PROMPTS: Record<
 };
 
 export const COSMETIC_CATALOG: CosmeticItem[] = [
+  {"id":"pet_mochi","category":"PET","nameJa":"もちねこ","description":"ふんわりした白猫","priceCoins":250,"glyph":"猫","accentColor":"#d5d9db","giftOnly":false},
+  {"id":"pet_typebot","category":"PET","nameJa":"タイプBOT","description":"検定10級以上で解放","priceCoins":0,"glyph":"BOT","accentColor":"#80bdc0","giftOnly":true},
+  {"id":"pet_data_cat","category":"PET","nameJa":"データキャット","description":"累計10万正打で解放","priceCoins":0,"glyph":"DATA","accentColor":"#84b89c","giftOnly":true},
+  {"id":"title_lightning","category":"TITLE","nameJa":"電光石火","description":"検定1級以上で解放","priceCoins":0,"glyph":"ϟ","accentColor":"#d2b76a","giftOnly":true},
+  {"id":"title_precision","category":"TITLE","nameJa":"絶対精度","description":"100%の練習30回で解放","priceCoins":0,"glyph":"◇","accentColor":"#83bccc","giftOnly":true},
+  {"id":"title_thousand","category":"TITLE","nameJa":"千文字の旅人","description":"累計1000正打で解放","priceCoins":0,"glyph":"✦","accentColor":"#86b598","giftOnly":true},
+  {"id":"title_hundredk","category":"TITLE","nameJa":"十万文字の守護者","description":"累計10万正打で解放","priceCoins":0,"glyph":"○","accentColor":"#b7a0cf","giftOnly":true},
+  {"id":"title_chosen_cat","category":"TITLE","nameJa":"猫に選ばれし者","description":"ぬこの親密度100で解放","priceCoins":0,"glyph":"猫","accentColor":"#d8b58c","giftOnly":true},
+  {"id":"title_creator","category":"TITLE","nameJa":"世界の創造者","description":"管理者プレゼント限定","priceCoins":0,"glyph":"□","accentColor":"#c4ab71","giftOnly":true},
   {"id":"skin_sakura","category":"SKIN","nameJa":"桜色のコート","description":"淡い桜色の冒険者衣装","priceCoins":180,"glyph":"桃","accentColor":"#d69eaf"},
   {"id":"skin_midnight","category":"SKIN","nameJa":"夜空のマント","description":"落ち着いた深い青色の衣装","priceCoins":220,"glyph":"夜","accentColor":"#7896c4"},
   {"id":"skin_cafe","category":"SKIN","nameJa":"カフェの制服","description":"温かい茶色の制服","priceCoins":150,"glyph":"茶","accentColor":"#b59873"},

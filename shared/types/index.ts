@@ -20,7 +20,7 @@ export type TrainingSubMode =
   | 'WEAK_POINT'
   | 'DAILY_TEST'
   | 'EXAM'
-  | 'FOCUS';
+  | 'FOCUS' | 'HOME' | 'GHOST' | 'PAIR' | 'ENDLESS' | 'PERFECT' | 'PRACTICAL';
 
 export type GameCenterMode = 'RACE' | 'BATTLE' | 'SURVIVAL' | 'QUIZ';
 
@@ -124,6 +124,11 @@ export interface LearningSessionRecord {
 
 export interface KeyLearningStat { hits:number; misses:number; intervalSumMs:number; intervalSamples:number; }
 export interface TypingStatsSummary {
+  totalCorrect?:number;
+  perfectRuns?:number;
+  submittedSessionIds?:string[];
+  pairMisses?:Record<string,number>;
+  ghostBest?:number;
   keyStats?: Record<string,KeyLearningStat>;
   examRank?: number;
   measuredSessions?: number;
@@ -180,6 +185,8 @@ export interface TypingQuestion {
 }
 
 export interface TypingSessionSubmission {
+  sessionId?:string;
+  pairMisses?:Record<string,number>;
   keyStats?: Record<string,KeyLearningStat>;
   mode: TrainingSubMode;
   durationMs: number;
@@ -405,6 +412,8 @@ export interface CosmeticItem {
 }
 
 export interface PlayerWorldProgress {
+  petExp?:Record<string,number>;
+  favoritePets?:string[];
   clearedAreas: WorldAreaId[];
   defeatedBosses: WorldAreaId[];
   ownedCosmetics: string[];

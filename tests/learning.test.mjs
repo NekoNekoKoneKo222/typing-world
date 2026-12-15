@@ -7,3 +7,6 @@ test('training pools separate words and sentences and prioritize weak keys',()=>
 
 import { examRank, examLabel } from '../server-build/shared/constants/academy.js';
 test('exam requires both speed and accuracy',()=>{assert.equal(examLabel(examRank(300,96)),'1級');assert.notEqual(examLabel(examRank(300,80)),'1級');assert.equal(examRank(0,100),0);});
+
+import {petLevel,petAffinity,lessonQuestions} from '../server-build/shared/constants/evolution.js';
+test('pet progression is bounded and home lessons available',()=>{assert.equal(petLevel(0),1);assert.equal(petLevel(1e9),100);assert.equal(petAffinity(10000),100);assert.ok(lessonQuestions('HOME').length>5);});

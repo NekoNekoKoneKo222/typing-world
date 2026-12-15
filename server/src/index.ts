@@ -6,7 +6,7 @@ import path from 'node:path';
 import { GameService } from './gameService.js';
 import { verifySessionToken } from './auth/cryptoAuth.js';
 const game=new GameService();
-const allowed=new Set('snapshot login logout registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
+const allowed=new Set('snapshot login logout registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
 const volatile=new Set(['snapshot','login','roomInfo','createOnlineRoom','joinOnlineRoomByCode','addBotToRoom','leaveRoom','startRoom','finishRoom','updateRoomProgress']);
 const root=process.cwd();
 const production=process.env.NODE_ENV==='production';
