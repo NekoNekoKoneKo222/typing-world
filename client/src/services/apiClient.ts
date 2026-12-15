@@ -1,3 +1,4 @@
+import { selectLearningQuestions } from '../../../shared/constants/learningQuestions.js';
 import {
   GAME_MODES,
   INITIAL_ANNOUNCEMENTS,
@@ -55,27 +56,27 @@ export type { LobbyBootstrapData } from '../../../server/src/gameService.js';
 
 
 class ApiClient {
-  private token = '';
+  
   private data: any = null;
   private async call(method:string,args:unknown[]=[]): Promise<any> {
-    const response=await fetch('/api/game',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+this.token},body:JSON.stringify({method,args})});
+    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args})});
     let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) throw new Error(payload.error || 'サーバーとの通信に失敗しました。');
     if(payload.snapshot) this.data=payload.snapshot;
-    if(payload.result?.token) this.token=payload.result.token;
+    
     return payload.result;
   }
-  async init() { /* no local account or demo state */ }
+  async init() { try { await this.call('snapshot'); } catch { this.data=null; } }
   async login(...args:Parameters<GameService['login']>):Promise<Awaited<ReturnType<GameService['login']>>> {return this.call('login',args);}
   async registerWithClass(...args:Parameters<GameService['registerWithClass']>):Promise<Awaited<ReturnType<GameService['registerWithClass']>>> {return this.call('registerWithClass',args);}
-  logout(){this.token='';this.data=null;}
-  async refresh(){if(this.token)await this.call('snapshot');}
+  async logout(){ await this.call('logout'); this.data=null; }
+  async refresh(){await this.call('snapshot');}
   async getLobbyBootstrap():Promise<import('../../../server/src/gameService.js').LobbyBootstrapData>{await this.refresh();const d=this.data;return {profile:d.user.profile,stats:d.user.stats,modes:GAME_MODES,announcements:d.announcements,eventBanner:d.banner,activeEvent:d.event,maintenance:d.maintenance,rankings:this.getRankings(),onlineCount:d.onlineCount,connectionMode:'online',worldProgress:d.progress};}
   getActiveUser(): {userId:string;profile:UserProfile;stats:TypingStatsSummary;role:UserRole}|null {return this.data?.user??null;}
   getWorldProgress():PlayerWorldProgress{return this.data.progress;}
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
   getEventBanner():EventBannerInfo{return this.data.banner;}
   getMaintenanceState():MaintenanceState{return this.data.maintenance;}
-  getQuestions(mode:string,weakKeys:Record<string,number>):TypingQuestion[]{const q:TypingQuestion[]=[...(this.data?.questions??INITIAL_TYPING_QUESTIONS)];return (mode==='SENTENCE'?q.filter(x=>x.difficulty>=2):q).sort(()=>Math.random()-.5);}
+  getQuestions(mode:string,weakKeys:Record<string,number>):TypingQuestion[]{return selectLearningQuestions(this.data?.questions??INITIAL_TYPING_QUESTIONS,mode,weakKeys);}
   listAllQuestions():TypingQuestion[]{return this.data.questions;}
   getRankings(scope:RankingScope='GLOBAL',sort:RankingSortBy='CPM'):RankingEntry[]{return this.data?.rankings[scope+':'+sort]??[];}
   listPublicRooms():OnlineRoomInfo[]{return this.data?.rooms??[];}

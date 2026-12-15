@@ -4,10 +4,13 @@ import path from 'node:path';
 import { GameService } from './gameService.js';
 import { verifySessionToken } from './auth/cryptoAuth.js';
 const game=new GameService();
-const allowed=new Set('snapshot login registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
+const allowed=new Set('snapshot login logout registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
 const volatile=new Set(['snapshot','login','roomInfo','createOnlineRoom','joinOnlineRoomByCode','addBotToRoom','leaveRoom','startRoom','finishRoom','updateRoomProgress']);
 const root=process.cwd();
 const production=process.env.NODE_ENV==='production';
+const cookieName = production ? '__Host-tw_session' : 'tw_session';
+function sessionCookie(token: string, maxAge: number) { return `${cookieName}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${production ? '; Secure' : ''}`; }
+function cookieToken(req: http.IncomingMessage) { return (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1) || ''; }
 if(!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length<32) throw new Error('AUTH_SECRET must be at least 32 characters');
 const dbUrl=process.env.DATABASE_URL;
 if(production&&!dbUrl)throw new Error('DATABASE_URL is required in production');
@@ -29,6 +32,7 @@ res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy
 const url=new URL(req.url||'/','http://localhost');
 if(url.pathname==='/api/health'){try{if(pool)await pool.query('SELECT 1');json(res,200,{status:'ok',storage:pool?'postgresql':'local-file'});}catch{json(res,503,{status:'unavailable'});}return;}
 if(url.pathname==='/api/game'&&req.method==='POST'){
+ if(req.headers['sec-fetch-site']==='cross-site'||!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json')){json(res,403,{error:'不正なリクエストです。'});return;}
  let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>65536){json(res,413,{error:'入力が大きすぎます。'});return;}}
  let body:any;try{body=JSON.parse(raw);validate(body);}catch{json(res,400,{error:'入力が不正です。'});return;}
  const {method,args}=body||{};if(!allowed.has(method)||!Array.isArray(args)){json(res,400,{error:'操作が不正です。'});return;}
@@ -36,14 +40,15 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
  const auth=method==='login'||method==='registerWithClass';if(auth&&!rate('auth:'+ip,25,60000)){json(res,429,{error:'しばらくしてから再試行してください。'});return;}
  const task=queue.then(async()=>{
   const previous=JSON.stringify(game.dump());try{
-   const token=String(req.headers.authorization||'').replace(/^Bearer /,'');const identity=verifySessionToken(token);game.selectUser(auth?null:identity?.userId||null);
-   if(!auth&&!game.getActiveUser()?.isActive){json(res,401,{error:'ログインが必要です。'});return;}
+   if(method==='logout'){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,200,{result:null});return;}
+   const token=String(req.headers.authorization||'').replace(/^Bearer /,'')||cookieToken(req);const identity=verifySessionToken(token);game.selectUser(auth?null:identity?.userId||null);
+   if(!auth&&!game.getActiveUser()?.isActive){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,401,{error:'ログインが必要です。'});return;}
    if(!auth&&!volatile.has(method)&&!rate('write:'+identity?.userId,50,60000)){json(res,429,{error:'操作が多すぎます。'});return;}
    if(method==='submitTrainingSession'||method==='submitGameCenterSession'){const s=args[0];if(!s||!Number.isFinite(s.durationMs)||s.durationMs<1000||!Number.isInteger(s.correctKeystrokes)||!Number.isInteger(s.missKeystrokes)||!Number.isInteger(s.completedWords)||!Number.isInteger(s.maxCombo)||s.completedWords>s.correctKeystrokes||s.correctKeystrokes/s.durationMs>0.02||s.maxCombo>s.correctKeystrokes||((s.rewardMultiplier??1)>3))throw Error('スコアが不正です。');}
    if(method==='submitPartyOrEventSession'&&(!args[0]||args[0].cpm>1200||args[0].accuracy>100||args[0].score>50000))throw Error('スコアが不正です。');
    if(method==='completeLifeActivity'&&(args[1]>200||args[2]>1200))throw Error('スコアが不正です。');
    if(method==='completeAdventureEncounter'&&(args[2]>1200||args[3]>100))throw Error('スコアが不正です。');
-   const result=method==='snapshot'?null:await (game as any)[method](...args);const snapshot=game.snapshot();if(!volatile.has(method))await save();json(res,200,{result,snapshot});
+   const result=method==='snapshot'?null:await (game as any)[method](...args);const snapshot=game.snapshot();if(!volatile.has(method))await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
   }catch(e:any){game.restore(JSON.parse(previous));json(res,400,{error:e instanceof Error?e.message:'処理に失敗しました。'});}finally{game.selectUser(null);}
  });queue=task.catch(()=>{});await task;return;
 }

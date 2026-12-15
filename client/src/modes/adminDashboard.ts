@@ -209,7 +209,7 @@ export class AdminDashboardController {
             <input class="form-input" id="adm-q-display" placeholder="表示文（例: 天空の城をめざせ）" value="${editing ? escapeHtml(editing.display) : ''}" />
             <input class="form-input" id="adm-q-reading" placeholder="よみがな（ひらがな: てんくうのしろをめざせ）" value="${editing ? escapeHtml(editing.reading) : ''}" />
             <select class="form-input" id="adm-q-cat">
-              ${(['BASIC', 'RPG', 'SCHOOL', 'PROVERB', 'SEASON'] as const)
+              ${(['BASIC', 'RPG', 'SCHOOL', 'PROVERB', 'SEASON', 'GEOGRAPHY', 'FOOD', 'DAILY'] as const)
                 .map(
                   (c) => `<option value="${c}" ${editing?.category === c ? 'selected' : ''}>カテゴリ: ${c}</option>`,
                 )

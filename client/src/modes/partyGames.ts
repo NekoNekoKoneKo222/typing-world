@@ -129,7 +129,7 @@ export class PartyEventsController {
 
     const evt = apiClient.getActiveEvent();
     if (id === 'TYPING_COOKING') {
-      this.prompts = [...COOKING_ORDERS].sort(() => Math.random() - 0.5);
+      this.prompts = [...COOKING_ORDERS, ...apiClient.listAllQuestions().filter(q=>q.category==='FOOD')].sort(() => Math.random() - 0.5);
     } else if (id === 'EVENT_BOSS' || id === 'TOURNAMENT') {
       this.prompts = [...evt.prompts, ...apiClient.getQuestions('WORD', {}).slice(0, 6).map((q) => ({ display: q.display, reading: q.reading }))];
     } else {

@@ -155,7 +155,7 @@ export interface TypingQuestion {
   id: string;
   display: string;
   reading: string; // Hiragana (or ASCII for key training)
-  category: 'BASIC' | 'RPG' | 'SCHOOL' | 'PROVERB' | 'SEASON';
+  category: 'BASIC' | 'RPG' | 'SCHOOL' | 'PROVERB' | 'SEASON' | 'GEOGRAPHY' | 'FOOD' | 'DAILY';
   difficulty: 1 | 2 | 3;
 }
 

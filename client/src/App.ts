@@ -139,6 +139,9 @@ export class TypingWorldApp {
 
   public async mount(): Promise<void> {
     await apiClient.init();
+    if (apiClient.getActiveUser()) {
+      try { this.lobbyData=await apiClient.getLobbyBootstrap(); this.view='lobby'; } catch { this.view='auth'; }
+    }
     this.render();
     window.setInterval(()=>{if(this.view==='lobby' && !document.hidden)void apiClient.getLobbyBootstrap().then(data=>{if(this.view==='lobby'){this.lobbyData=data;this.render();}}).catch(()=>{});},20000);
   }
@@ -702,10 +705,10 @@ export class TypingWorldApp {
       soundManager.toggleMute();
       this.render();
     });
-    this.overlay.querySelector('#btn-logout')?.addEventListener('click', () => {
+    this.overlay.querySelector('#btn-logout')?.addEventListener('click', async () => {
       soundManager.playSfx('btn_click');
+      try { await apiClient.logout(); } catch { window.alert('ログアウトできませんでした。通信を確認して再試行してください。'); return; }
       this.disposeSubControllers();
-      apiClient.logout();
       this.lobbyData = null;
       this.view = 'auth';
       this.canvasRenderer.setTownHeroY(0.90);
@@ -824,7 +827,7 @@ export class TypingWorldApp {
         <div class="rpg-panel typing-stage-card interactive">
           <h2 class="pixel-title" style="font-size:22px; color:#fde047; margin-bottom:6px;">⚔ タイピング道場</h2>
           <p style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">
-            正確にタイプして魔法弾を撃ち込み、木人ダミーを攻略しよう！
+            国名・食べ物・学校・日常会話・ことわざなど、多彩な問題でタイピングを学ぼう！
           </p>
           <div class="submode-bar">
             <button class="rpg-btn rpg-btn-sky" data-start-mode="WORD">単語トレーニング（6問）</button>

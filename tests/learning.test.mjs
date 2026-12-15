@@ -1,0 +1,6 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import { LEARNING_QUESTIONS, selectLearningQuestions } from '../server-build/shared/constants/learningQuestions.js';
+import { RomajiTypingFSM, tokenizeReading } from '../server-build/shared/typing/romajiEngine.js';
+test('learning bank has unique ids and every reading is fully typeable',()=>{assert.ok(LEARNING_QUESTIONS.length>=140);assert.equal(new Set(LEARNING_QUESTIONS.map(q=>q.id)).size,LEARNING_QUESTIONS.length);for(const q of LEARNING_QUESTIONS){const tokens=tokenizeReading(q.reading);assert.equal(tokens.map(t=>t.kana).join(''),q.reading,q.display);const fsm=new RomajiTypingFSM(q.reading);for(const key of tokens.map(t=>t.options[0]).join(''))assert.ok(fsm.handleKey(key).hit,q.display+' '+key);assert.ok(fsm.isComplete(),q.display);}});
+test('training pools separate words and sentences and prioritize weak keys',()=>{assert.ok(selectLearningQuestions(LEARNING_QUESTIONS,'WORD',{}).every(q=>q.difficulty===1));assert.ok(selectLearningQuestions(LEARNING_QUESTIONS,'SENTENCE',{}).every(q=>q.difficulty>=2));const w=selectLearningQuestions(LEARNING_QUESTIONS,'WEAK_POINT',{z:10});assert.ok(tokenizeReading(w[0].reading).map(t=>t.options[0]).join('').includes('z'));});

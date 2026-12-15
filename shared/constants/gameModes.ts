@@ -1,3 +1,4 @@
+import { LEARNING_QUESTIONS } from './learningQuestions.js';
 import type {
   AnnouncementItem,
   EventBannerInfo,
@@ -130,6 +131,7 @@ export const DEFAULT_EVENT_BANNER: EventBannerInfo = {
 export const INITIAL_ANNOUNCEMENTS: AnnouncementItem[] = [];
 
 export const INITIAL_TYPING_QUESTIONS: TypingQuestion[] = [
+  ...LEARNING_QUESTIONS,
   { id: 'q-01', display: 'はじまりの街', reading: 'はじまりのまち', category: 'RPG', difficulty: 1 },
   { id: 'q-02', display: 'ぼうけんのたび', reading: 'ぼうけんのたび', category: 'RPG', difficulty: 1 },
   { id: 'q-03', display: 'しずかなもり', reading: 'しずかなもり', category: 'RPG', difficulty: 1 },

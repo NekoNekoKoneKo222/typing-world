@@ -1,3 +1,4 @@
+import { LEARNING_QUESTIONS } from './learningQuestions.js';
 import type { BattleMonsterConfig, QuizQuestion, TypingQuestion } from '../types/index.js';
 
 export const RACE_RIVALS = [
@@ -7,6 +8,7 @@ export const RACE_RIVALS = [
 ] as const;
 
 export const RACE_PROMPTS: TypingQuestion[] = [
+  ...LEARNING_QUESTIONS.filter(q => q.difficulty <= 2),
   { id: 'rc-01', display: 'スタートダッシュをきめろ', reading: 'すたーとだっしゅをきめろ', category: 'RPG', difficulty: 1 },
   { id: 'rc-02', display: 'かぜをきってはしりぬけよう', reading: 'かぜをきってはしりぬけよう', category: 'RPG', difficulty: 1 },
   { id: 'rc-03', display: 'はやさとせいかくさがカギだ', reading: 'はやさとせいかくさがかぎだ', category: 'BASIC', difficulty: 1 },
@@ -61,6 +63,7 @@ export const BATTLE_MONSTERS: BattleMonsterConfig[] = [
 ];
 
 export const BATTLE_NORMAL_WORDS: TypingQuestion[] = [
+  ...LEARNING_QUESTIONS.filter(q => q.difficulty === 1 && q.reading.length >= 4),
   { id: 'bn-01', display: 'ほのおのやいば', reading: 'ほのおのやいば', category: 'RPG', difficulty: 1 },
   { id: 'bn-02', display: 'いなずまぎり', reading: 'いなずまぎり', category: 'RPG', difficulty: 1 },
   { id: 'bn-03', display: 'かぜのまほう', reading: 'かぜのまほう', category: 'RPG', difficulty: 1 },
@@ -74,6 +77,7 @@ export const BATTLE_NORMAL_WORDS: TypingQuestion[] = [
 ];
 
 export const BATTLE_HEAVY_SENTENCES: TypingQuestion[] = [
+  ...LEARNING_QUESTIONS.filter(q => q.difficulty === 3),
   { id: 'bh-01', display: 'でんせつのまほうでやみをうちはらえ', reading: 'でんせつのまほうでやみをうちはらえ', category: 'RPG', difficulty: 3 },
   { id: 'bh-02', display: 'すべてのちからをあつめてひっさつわざをはなつ', reading: 'すべてのちからをあつめてひっさつわざをはなつ', category: 'RPG', difficulty: 3 },
   { id: 'bh-03', display: 'てんくうよりおりそそぐひかりのあめよ', reading: 'てんくうよりおりそそぐひかりのあめよ', category: 'RPG', difficulty: 3 },
@@ -83,6 +87,7 @@ export const BATTLE_HEAVY_SENTENCES: TypingQuestion[] = [
 ];
 
 export const BATTLE_DEFENSE_WORDS: TypingQuestion[] = [
+  ...LEARNING_QUESTIONS.filter(q => q.difficulty === 1 && q.reading.length <= 5),
   { id: 'bd-01', display: 'まもれ', reading: 'まもれ', category: 'RPG', difficulty: 1 },
   { id: 'bd-02', display: 'ガード', reading: 'がーど', category: 'RPG', difficulty: 1 },
   { id: 'bd-03', display: 'バリア', reading: 'ばりあ', category: 'RPG', difficulty: 1 },
@@ -92,6 +97,7 @@ export const BATTLE_DEFENSE_WORDS: TypingQuestion[] = [
 ];
 
 export const SURVIVAL_WORDS: TypingQuestion[] = [
+  ...LEARNING_QUESTIONS.filter(q => q.difficulty === 1 && q.reading.length <= 10),
   { id: 'sv-01', display: 'スライム', reading: 'すらいむ', category: 'RPG', difficulty: 1 },
   { id: 'sv-02', display: 'コウモリ', reading: 'こうもり', category: 'RPG', difficulty: 1 },
   { id: 'sv-03', display: 'ゴブリン', reading: 'ごぶりん', category: 'RPG', difficulty: 1 },

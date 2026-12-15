@@ -1,3 +1,4 @@
+import { LEARNING_QUESTIONS, selectLearningQuestions } from '../../shared/constants/learningQuestions.js';
 import {
   GAME_MODES,
   INITIAL_ANNOUNCEMENTS,
@@ -137,6 +138,7 @@ export class GameService {
   private classes = new Map<string, LocalClassRecord>();
   private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
   private questions: TypingQuestion[] = [...INITIAL_TYPING_QUESTIONS];
+  private learningCatalogVersion = 1;
   private rooms = new Map<string, OnlineRoomInfo>();
   private friendsByUser = new Map<string, string[]>();
   private worldProgressByUser = new Map<string, PlayerWorldProgress>();
@@ -156,12 +158,19 @@ export class GameService {
   private isOnline(id: string): boolean { return Date.now() - (this.seen.get(id) || 0) < 45000; }
   public dump(): any {
     return { users: [...this.users], classes: [...this.classes], announcements: this.announcements,
-      questions: this.questions, friends: [...this.friendsByUser], progress: [...this.worldProgressByUser],
+      questions: this.questions, learningCatalogVersion: this.learningCatalogVersion, friends: [...this.friendsByUser], progress: [...this.worldProgressByUser],
       event: this.activeEventId, standings: this.tournamentStandings, maintenance: this.maintenance };
   }
   public restore(data: any): void {
     this.users = new Map(data.users); this.classes = new Map(data.classes);
     this.announcements = data.announcements; this.questions = data.questions;
+    this.learningCatalogVersion = data.learningCatalogVersion ?? 0;
+    if (this.learningCatalogVersion < 1) {
+      const ids = new Set(this.questions.map(q => q.id));
+      const displays = new Set(this.questions.map(q => q.display));
+      this.questions.push(...LEARNING_QUESTIONS.filter(q => !ids.has(q.id) && !displays.has(q.display)));
+      this.learningCatalogVersion = 1;
+    }
     this.friendsByUser = new Map(data.friends); this.worldProgressByUser = new Map(data.progress);
     this.activeEventId = data.event; this.tournamentStandings = data.standings; this.maintenance = data.maintenance;
   }
@@ -348,20 +357,7 @@ export class GameService {
   }
 
   public getQuestions(mode: string, weakKeys: Record<string, number>): TypingQuestion[] {
-    const pool = [...this.questions];
-    if (mode === 'SENTENCE') {
-      return pool.filter((q) => q.difficulty >= 2).sort(() => Math.random() - 0.5);
-    }
-    if (mode === 'WEAK_POINT') {
-      const topWeak = Object.entries(weakKeys)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([k]) => k);
-      if (topWeak.length > 0) {
-        return pool.sort(() => Math.random() - 0.5);
-      }
-    }
-    return pool.sort(() => Math.random() - 0.5);
+    return selectLearningQuestions(this.questions, mode, weakKeys);
   }
 
   public listAllQuestions(): TypingQuestion[] {

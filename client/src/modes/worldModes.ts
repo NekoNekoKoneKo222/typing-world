@@ -145,7 +145,7 @@ export class WorldModesController {
     this.advIsBoss = isBoss;
     this.advEnemyMaxHp = isBoss ? area.bossHp : area.monsterHp;
     this.advEnemyHp = this.advEnemyMaxHp;
-    this.prompts = [...area.prompts].sort(() => Math.random() - 0.5);
+    this.prompts = [...area.prompts, ...apiClient.getQuestions(isBoss?'SENTENCE':'WORD', {}).slice(0, 12)].sort(() => Math.random() - 0.5);
     this.promptIdx = 0;
     this.targetWords = isBoss ? 5 : 3;
     this.correctKeys = 0;
