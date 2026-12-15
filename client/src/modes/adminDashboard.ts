@@ -1,3 +1,4 @@
+import { CATEGORY_LABELS, examLabel } from '../../../shared/constants/academy.js';
 import { SEASONAL_EVENTS } from '../../../shared/constants/worldData.js';
 import type {
   SeasonalEventId,
@@ -174,7 +175,7 @@ export class AdminDashboardController {
                         return `
                       <tr>
                         <td>
-                          <strong>${escapeHtml(m.displayName)}</strong> (Lv.${m.level})
+                          <strong>${escapeHtml(m.displayName)}</strong> (Lv.${m.level})<div>検定: ${examLabel(m.examRank)}</div>
                           <div style="font-size:10px; color:${m.isActive !== false ? '#4ade80' : '#fb7185'};">${m.role} / ${m.isActive !== false ? '有効' : '停止中'}</div>
                         </td>
                         <td style="font-family:monospace; font-size:11px;">${escapeHtml(m.accountCode)}</td>
@@ -184,7 +185,7 @@ export class AdminDashboardController {
                           <details><summary>成績履歴</summary>${(m.recentSessions??[]).length?(m.recentSessions??[]).map(r=>`<div style="font-size:11px;margin:5px 0;">${escapeHtml(new Date(r.createdAt).toLocaleString('ja-JP'))} / ${escapeHtml(r.mode)}<br>${r.cpm} CPM・${r.accuracy}%・${r.completedWords}問・${Math.round(r.durationMs/1000)}秒</div>`).join(''):'履歴なし（更新後に記録）'}</details>
                           <div style="font-size:10px;color:#94a3b8;">最終: ${m.recentSessions?.[0]?escapeHtml(new Date(m.recentSessions[0].createdAt).toLocaleString('ja-JP')):'未記録'}</div>
                         </td>
-                        <td style="color:#fb7185; font-size:11px;">${weakStr || 'なし'}</td>
+                        <td style="color:#fb7185; font-size:11px;">${weakStr || 'なし'}<details><summary>キー別正答率</summary>${Object.entries(m.keyStats??{}).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>`<div>${escapeHtml(k.toUpperCase())}: ${Math.round(v.hits/Math.max(1,v.hits+v.misses)*100)}% (${v.hits+v.misses}回)</div>`).join('')||'未計測'}</details></td>
                         <td style="display:flex; gap:4px; flex-wrap:wrap;">
                           <button class="chip-btn" data-adm-reissue="${m.userId}">PW再発行</button>
                           <button class="chip-btn" data-adm-tog-user="${m.userId}" style="border-color:#fb7185; color:#fecdd3;">${m.isActive !== false ? '停止' : '復帰'}</button>
@@ -223,9 +224,9 @@ export class AdminDashboardController {
             <input class="form-input" id="adm-q-display" placeholder="表示文（例: 天空の城をめざせ）" value="${editing ? escapeHtml(editing.display) : ''}" />
             <input class="form-input" id="adm-q-reading" placeholder="よみがな（ひらがな: てんくうのしろをめざせ）" value="${editing ? escapeHtml(editing.reading) : ''}" />
             <select class="form-input" id="adm-q-cat">
-              ${(['BASIC', 'RPG', 'SCHOOL', 'PROVERB', 'SEASON', 'GEOGRAPHY', 'FOOD', 'DAILY'] as const)
+              ${(['BASIC', 'RPG', 'SCHOOL', 'PROVERB', 'SEASON', 'GEOGRAPHY', 'FOOD', 'DAILY', 'SCIENCE', 'SOCIAL', 'ENGLISH', 'TECH', 'KEYS'] as const)
                 .map(
-                  (c) => `<option value="${c}" ${editing?.category === c ? 'selected' : ''}>カテゴリ: ${c}</option>`,
+                  (c) => `<option value="${c}" ${editing?.category === c ? 'selected' : ''}>${CATEGORY_LABELS[c]}</option>`,
                 )
                 .join('')}
             </select>

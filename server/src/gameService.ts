@@ -1,3 +1,4 @@
+import { examRank, EXAM_SECONDS } from '../../shared/constants/academy.js';
 import { LEARNING_QUESTIONS, selectLearningQuestions } from '../../shared/constants/learningQuestions.js';
 import {
   GAME_MODES,
@@ -138,7 +139,7 @@ export class GameService {
   private classes = new Map<string, LocalClassRecord>();
   private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
   private questions: TypingQuestion[] = [...INITIAL_TYPING_QUESTIONS];
-  private learningCatalogVersion = 1;
+  private learningCatalogVersion = 2;
   private recordLearning(user: StoredUser, mode: string, cpm: number, accuracy: number, durationMs: number, completedWords: number): void {
     const stats=user.stats;
     const prev=stats.measuredSessions ?? stats.totalSessions;
@@ -173,11 +174,11 @@ export class GameService {
     this.users = new Map(data.users); this.classes = new Map(data.classes);
     this.announcements = data.announcements; this.questions = data.questions;
     this.learningCatalogVersion = data.learningCatalogVersion ?? 0;
-    if (this.learningCatalogVersion < 1) {
+    if (this.learningCatalogVersion < 2) {
       const ids = new Set(this.questions.map(q => q.id));
       const displays = new Set(this.questions.map(q => q.display));
       this.questions.push(...LEARNING_QUESTIONS.filter(q => !ids.has(q.id) && !displays.has(q.display)));
-      this.learningCatalogVersion = 1;
+      this.learningCatalogVersion = 2;
     }
     this.friendsByUser = new Map(data.friends); this.worldProgressByUser = new Map(data.progress);
     this.activeEventId = data.event; this.tournamentStandings = data.standings; this.maintenance = data.maintenance;
@@ -481,6 +482,8 @@ export class GameService {
     }
 
     const accuracy = Number(((correct / total) * 100).toFixed(1));
+    if(sub.mode==='EXAM' && (durationMs<EXAM_SECONDS*1000 || durationMs>EXAM_SECONDS*1000+3000))throw Error('検定は60秒間の完走が必要です。');
+    if(sub.keyStats){let hits=0,misses=0;for(const [key,entry] of Object.entries(sub.keyStats)){if(!/^[a-z0-9,!.? -]$/.test(key)||!entry||![entry.hits,entry.misses,entry.intervalSumMs,entry.intervalSamples].every(x=>Number.isInteger(x)&&x>=0)||entry.intervalSamples>entry.hits||entry.intervalSumMs>entry.intervalSamples*2000)throw Error('キー計測データが不正です。');hits+=entry.hits;misses+=entry.misses;}if(hits!==correct||misses!==miss)throw Error('キー計測数が一致しません。');}
     const missRate = Number(((miss / total) * 100).toFixed(1));
     const maxCombo = Math.min(correct, sub.maxCombo);
 
@@ -501,6 +504,8 @@ export class GameService {
 
     const leveledUp = this.applyRewards(user, expGained, coinsGained);
 
+    if(sub.mode==='EXAM')user.stats.examRank=Math.max(user.stats.examRank??0,examRank(cpm,accuracy));
+    if(sub.keyStats){user.stats.keyStats??={};for(const [key,entry] of Object.entries(sub.keyStats)){const t=user.stats.keyStats[key]??={hits:0,misses:0,intervalSumMs:0,intervalSamples:0};t.hits+=entry.hits;t.misses+=entry.misses;t.intervalSumMs+=entry.intervalSumMs;t.intervalSamples+=entry.intervalSamples;}}
     this.recordLearning(user, sub.mode, cpm, accuracy, durationMs, sub.completedWords);
     user.stats.totalSessions += 1;
     user.stats.totalPracticeSec += Math.round(durationMs / 1000);
@@ -1065,6 +1070,8 @@ export class GameService {
         totalPracticeSec: u.stats.totalPracticeSec,
         measuredSessions: u.stats.measuredSessions ?? u.stats.totalSessions,
         recentSessions: u.stats.recentSessions ?? [],
+        examRank: u.stats.examRank??0,
+        keyStats: u.stats.keyStats??{},
         weakKeys: { ...u.stats.weakKeys },
         joinedAt: u.joinedAt,
       }));

@@ -283,6 +283,7 @@ export class WorldCanvasRenderer {
   }
 
   private addScreenShake(intensity: number, duration: number): void {
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;intensity=Math.min(2,intensity);duration=Math.min(.12,duration);
     const currentRemaining =
       this.shakeTime > 0 ? this.shakeIntensity * (this.shakeTime / this.shakeDuration) : 0;
     if (intensity >= currentRemaining) {
@@ -296,7 +297,7 @@ export class WorldCanvasRenderer {
 
   private triggerScreenFlash(color: string, alpha: number, duration: number): void {
     this.screenFlashColor = color;
-    this.screenFlashAlpha = alpha;
+    this.screenFlashAlpha = 0;
     this.screenFlashDuration = Math.max(0.04, duration);
     this.screenFlashTimer = this.screenFlashDuration;
   }
@@ -349,7 +350,7 @@ export class WorldCanvasRenderer {
       trailAccum: 0,
     });
 
-    const burstCount = combo >= 20 ? 7 : combo >= 10 ? 5 : 3;
+    const burstCount = combo >= 20 ? 8 : combo >= 10 ? 6 : 4;
     this.spawnBurst(targetX, targetY, boltColor, burstCount, {
       speedMin: 26,
       speedMax: 68,
@@ -1261,7 +1262,7 @@ export class WorldCanvasRenderer {
         const fade = Math.min(1, (f.life / f.maxLife) * 1.4);
         // Overshoot pop-in over first 0.14s
         const popT = Math.min(1, age / 0.14);
-        const scale = f.popScale + (1 - f.popScale) * (1 - Math.pow(1 - popT, 3));
+        const pop=Math.min(1.12,f.popScale);const scale = pop + (1 - pop) * (1 - Math.pow(1 - popT, 3));
 
         ctx.save();
         ctx.translate(f.x + shakeX * 0.5, f.y + shakeY * 0.5);

@@ -18,7 +18,9 @@ export type TrainingSubMode =
   | 'SPEED'
   | 'ACCURACY'
   | 'WEAK_POINT'
-  | 'DAILY_TEST';
+  | 'DAILY_TEST'
+  | 'EXAM'
+  | 'FOCUS';
 
 export type GameCenterMode = 'RACE' | 'BATTLE' | 'SURVIVAL' | 'QUIZ';
 
@@ -120,7 +122,10 @@ export interface LearningSessionRecord {
   createdAt: string;
 }
 
+export interface KeyLearningStat { hits:number; misses:number; intervalSumMs:number; intervalSamples:number; }
 export interface TypingStatsSummary {
+  keyStats?: Record<string,KeyLearningStat>;
+  examRank?: number;
   measuredSessions?: number;
   recentSessions?: LearningSessionRecord[];
   bestCpm: number;
@@ -147,6 +152,8 @@ export interface ClassRoomInfo {
 }
 
 export interface ClassMemberSummary {
+  examRank?: number;
+  keyStats?: Record<string,KeyLearningStat>;
   measuredSessions?: number;
   recentSessions?: LearningSessionRecord[];
   userId: string;
@@ -168,11 +175,12 @@ export interface TypingQuestion {
   id: string;
   display: string;
   reading: string; // Hiragana (or ASCII for key training)
-  category: 'BASIC' | 'RPG' | 'SCHOOL' | 'PROVERB' | 'SEASON' | 'GEOGRAPHY' | 'FOOD' | 'DAILY';
+  category: 'BASIC' | 'RPG' | 'SCHOOL' | 'PROVERB' | 'SEASON' | 'GEOGRAPHY' | 'FOOD' | 'DAILY' | 'SCIENCE' | 'SOCIAL' | 'ENGLISH' | 'TECH' | 'KEYS';
   difficulty: 1 | 2 | 3;
 }
 
 export interface TypingSessionSubmission {
+  keyStats?: Record<string,KeyLearningStat>;
   mode: TrainingSubMode;
   durationMs: number;
   totalKeystrokes: number;

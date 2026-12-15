@@ -78,7 +78,7 @@ class ApiClient {
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
   getEventBanner():EventBannerInfo{return this.data.banner;}
   getMaintenanceState():MaintenanceState{return this.data.maintenance;}
-  getQuestions(mode:string,weakKeys:Record<string,number>):TypingQuestion[]{return selectLearningQuestions(this.data?.questions??INITIAL_TYPING_QUESTIONS,mode,weakKeys);}
+  getQuestions(mode:string,weakKeys:Record<string,number>,category?:TypingQuestion['category']):TypingQuestion[]{const all:TypingQuestion[]=this.data?.questions??INITIAL_TYPING_QUESTIONS;const pool=category?all.filter(q=>q.category===category):all;return pool.length?selectLearningQuestions(pool,mode,weakKeys):[];}
   listAllQuestions():TypingQuestion[]{return this.data.questions;}
   getRankings(scope:RankingScope='GLOBAL',sort:RankingSortBy='CPM'):RankingEntry[]{return this.data?.rankings[scope+':'+sort]??[];}
   listPublicRooms():OnlineRoomInfo[]{return this.data?.rooms??[];}

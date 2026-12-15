@@ -1,3 +1,5 @@
+import { CATEGORY_LABELS, EXAM_LEVELS, EXAM_SECONDS, examLabel, examRank } from '../../shared/constants/academy.js';
+import type { KeyLearningStat } from '../../shared/types/index.js';
 import { setTypingSpans } from './services/typingHud.js';
 import {
   GAME_MODES,
@@ -52,6 +54,13 @@ export class TypingWorldApp {
   // Training Dojo state
   private trainingSubMode: TrainingSubMode = 'WORD';
   private trainingRunning = false;
+  private category: TypingQuestion['category']|undefined;
+  private keyStats:Record<string,KeyLearningStat>={};
+  private lastInputMs=0;
+  private examTimer:number|undefined;
+  private savingTraining=false;
+  private trainingError='';
+  private focusMode=false;
   private trainingResult: VerifiedTypingResult | null = null;
   private questions: TypingQuestion[] = [];
   private qIndex = 0;
@@ -148,8 +157,10 @@ export class TypingWorldApp {
     window.setInterval(()=>{if(this.view==='lobby' && !document.hidden)void apiClient.getLobbyBootstrap().then(data=>{if(this.view==='lobby'){this.lobbyData=data;this.render();}}).catch(()=>{});},20000);
   }
 
+  private stopExamTimer():void {if(this.examTimer!==undefined){window.clearInterval(this.examTimer);this.examTimer=undefined;}}
+  private setFocusMode(value:boolean):void {this.focusMode=value;document.body.classList.toggle('focus-typing',value);if(value){this.canvasRenderer.pause();soundManager.playBgm('none');}else this.canvasRenderer.resume();}
   private disposeSubControllers(): void {
-    this.trainingRunning = false;
+    this.trainingRunning = false;this.stopExamTimer();this.setFocusMode(false);
     this.gameCenter.dispose();
     this.onlineMode.dispose();
     this.worldModes.dispose();
@@ -262,21 +273,28 @@ export class TypingWorldApp {
   }
 
   private startTrainingRun(subMode: TrainingSubMode): void {
+    if(this.savingTraining)return;
+    this.stopExamTimer();this.trainingError='';
+    this.setFocusMode(subMode==='FOCUS'||subMode==='EXAM');
+    if(!this.focusMode)soundManager.playBgm('training');
     this.trainingSubMode = subMode;
     this.trainingResult = null;
     this.trainingRunning = true;
-    const weak = this.lobbyData?.stats.weakKeys ?? {};
-    this.questions = apiClient.getQuestions(subMode, weak);
-    this.targetWordCount = subMode === 'DAILY_TEST' ? 8 : subMode === 'SENTENCE' ? 5 : 6;
+    const weak={...(this.lobbyData?.stats.weakKeys??{})};
+    for(const [k,v] of Object.entries(this.lobbyData?.stats.keyStats??{})){if(v.hits+v.misses>=3)weak[k]=Math.round(100*v.misses/(v.hits+v.misses));}
+    this.questions = apiClient.getQuestions(subMode, weak,subMode==='EXAM'?undefined:this.category);
+    if(!this.questions.length){this.trainingRunning=false;this.trainingError='このジャンルに問題がありません。';this.render();return;}
+    this.targetWordCount = subMode==='EXAM'?Number.MAX_SAFE_INTEGER:subMode==='FOCUS'?20:subMode === 'DAILY_TEST' ? 8 : subMode === 'SENTENCE' ? 5 : 6;
     this.qIndex = 0;
     this.correctKeys = 0;
     this.missKeys = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this.weakKeys = {};
-    this.weakWords = {};
+    this.weakWords = {};this.keyStats={};this.lastInputMs=0;
     this.sessionStartMs = Date.now();
     this.fsm = new RomajiTypingFSM(this.questions[0].reading);
+    if(subMode==='EXAM')this.examTimer=window.setInterval(()=>{if(!this.trainingRunning)return;const elapsed=Date.now()-this.sessionStartMs;if(elapsed>=EXAM_SECONDS*1000){void this.finishTrainingRun();return;}this.scheduleTypingHud();},100);
     soundManager.playSfx('btn_click');
     this.syncWindowGameState();
     this.render();
@@ -305,7 +323,7 @@ export class TypingWorldApp {
     if (this.view !== 'training' || !this.trainingRunning || !this.fsm) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') {
-      this.trainingRunning = false;
+      this.trainingRunning = false;this.stopExamTimer();this.setFocusMode(false);
       this.render();
       return;
     }
@@ -318,13 +336,18 @@ export class TypingWorldApp {
 
   private processTypingChar(char: string): void {
     if (!this.fsm || !this.trainingRunning) return;
+    if(this.trainingSubMode==='EXAM'&&Date.now()-this.sessionStartMs>=EXAM_SECONDS*1000){void this.finishTrainingRun();return;}
     const outcome = this.fsm.handleKey(char);
+    const now=performance.now(),key=outcome.hit?char:(outcome.expectedKey||char);
+    const stat=this.keyStats[key]??={hits:0,misses:0,intervalSumMs:0,intervalSamples:0};
+    if(outcome.hit){stat.hits++;const delta=Math.round(now-this.lastInputMs);if(this.lastInputMs&&delta>=0&&delta<=2000){stat.intervalSumMs+=delta;stat.intervalSamples++;}}else stat.misses++;
+    this.lastInputMs=now;
 
     if (outcome.hit) {
       this.correctKeys += 1;
       this.combo += 1;
       this.maxCombo = Math.max(this.maxCombo, this.combo);
-      this.canvasRenderer.triggerTypingHit(this.combo);
+      if(!this.focusMode)this.canvasRenderer.triggerTypingHit(this.combo);
 
       if (this.combo > 0 && this.combo % 10 === 0) {
         soundManager.playSfx('combo_up');
@@ -333,14 +356,14 @@ export class TypingWorldApp {
       }
 
       if (outcome.wordCompleted) {
-        this.canvasRenderer.triggerWordClear();
+        if(!this.focusMode)this.canvasRenderer.triggerWordClear();
         soundManager.playSfx('word_clear');
         this.qIndex += 1;
-        if (this.qIndex >= this.targetWordCount || this.qIndex >= this.questions.length) {
+        if (this.trainingSubMode!=='EXAM' && (this.qIndex >= this.targetWordCount || this.qIndex >= this.questions.length)) {
           void this.finishTrainingRun();
           return;
         }
-        this.fsm = new RomajiTypingFSM(this.questions[this.qIndex].reading);
+        this.fsm = new RomajiTypingFSM(this.questions[this.qIndex%this.questions.length].reading);
       }
     } else {
       this.missKeys += 1;
@@ -353,7 +376,7 @@ export class TypingWorldApp {
       if (curQ) {
         this.weakWords[curQ.display] = (this.weakWords[curQ.display] ?? 0) + 1;
       }
-      this.canvasRenderer.triggerTypingMiss();
+      if(!this.focusMode)this.canvasRenderer.triggerTypingMiss();
       soundManager.playSfx('key_miss');
     }
 
@@ -362,8 +385,10 @@ export class TypingWorldApp {
   }
 
   private async finishTrainingRun(): Promise<void> {
-    this.trainingRunning = false;
-    const durationMs = Math.max(1000, Date.now() - this.sessionStartMs);
+    if(!this.trainingRunning||this.savingTraining)return;
+    this.trainingRunning = false;this.stopExamTimer();this.savingTraining=true;
+    const durationMs = this.trainingSubMode==='EXAM'?EXAM_SECONDS*1000:Math.max(1000, Date.now() - this.sessionStartMs);
+    this.render();
 
     try {
       const result = await apiClient.submitTrainingSession({
@@ -375,6 +400,7 @@ export class TypingWorldApp {
         completedWords: this.qIndex,
         maxCombo: this.maxCombo,
         weakKeys: this.weakKeys,
+        keyStats: this.keyStats,
         weakWords: this.weakWords,
         questionIds: this.questions.slice(0, this.qIndex).map((q) => q.id),
       });
@@ -384,11 +410,11 @@ export class TypingWorldApp {
         soundManager.playSfx('level_up');
       }
     } catch (err) {
-      this.authError = err instanceof Error ? err.message : 'スコア送信に失敗しました。';
+      this.trainingError = err instanceof Error ? err.message : 'スコア送信に失敗しました。';
     }
 
-    this.syncWindowGameState();
-    this.render();
+    this.savingTraining=false;
+    if(this.view==='training'){this.syncWindowGameState();this.render();}
   }
 
   private hudFrame=0;
@@ -396,7 +422,7 @@ export class TypingWorldApp {
   private updateLiveTypingDom(): void {
     if (!this.fsm) return;
     const state = this.fsm.getDisplayState();
-    const q = this.questions[this.qIndex];
+    const q = this.questions[this.qIndex%this.questions.length];
     const total = this.correctKeys + this.missKeys;
     const acc = total > 0 ? ((this.correctKeys / total) * 100).toFixed(1) : '100.0';
 
@@ -420,7 +446,7 @@ export class TypingWorldApp {
     if (elCpm) elCpm.textContent = String(this.computeLiveCpm());
     if (elAcc) elAcc.textContent = `${acc}%`;
     if (elCombo) elCombo.textContent = String(this.combo);
-    if (elProg) elProg.textContent = `${this.qIndex + 1} / ${this.targetWordCount}`;
+    if (elProg) elProg.textContent = this.trainingSubMode==='EXAM'?`${Math.max(0,Math.ceil((EXAM_SECONDS*1000-(Date.now()-this.sessionStartMs))/1000))}秒 / ${this.qIndex}問`:`${this.qIndex + 1} / ${Math.min(this.targetWordCount,this.questions.length)}`;
   }
 
   // ==================== RENDERING ====================
@@ -758,8 +784,9 @@ export class TypingWorldApp {
 
     let centerHtml = '';
 
-    if (this.trainingRunning && this.fsm) {
-      const q = this.questions[this.qIndex];
+    if(this.savingTraining){centerHtml='<div class="rpg-panel typing-stage-card interactive">成績を保存しています...</div>';}
+    else if (this.trainingRunning && this.fsm) {
+      const q = this.questions[this.qIndex%this.questions.length];
       const d = this.fsm.getDisplayState();
       const nextChar = d.remainingRomaji.slice(0, 1);
       const restRomaji = d.remainingRomaji.slice(1);
@@ -767,7 +794,7 @@ export class TypingWorldApp {
       centerHtml = `
         <div class="rpg-panel typing-stage-card interactive">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:12px; color:#94a3b8;">
-            <span>問題 <strong id="live-prog" style="color:#fde047;">${this.qIndex + 1} / ${this.targetWordCount}</strong></span>
+            <span>問題 <strong id="live-prog" style="color:#fde047;">${this.trainingSubMode==='EXAM'?`${Math.max(0,Math.ceil((EXAM_SECONDS*1000-(Date.now()-this.sessionStartMs))/1000))}秒 / ${this.qIndex}問`:`${this.qIndex+1} / ${Math.min(this.targetWordCount,this.questions.length)}`}</strong></span>
             <span>柔軟ローマ字対応（し=si/shi・小文字=l/x両対応・ん=n/nn）</span>
           </div>
           <div class="prompt-display-jp" id="live-prompt-jp">${escapeHtml(q.display)}</div>
@@ -799,6 +826,7 @@ export class TypingWorldApp {
         <div class="rpg-panel typing-stage-card interactive">
           <div style="font-size:13px; color:#4ade80; font-weight:700; margin-bottom:4px;">✔ サーバー検証済みリザルト</div>
           <h2 class="pixel-title" style="font-size:32px; color:#fde047; margin-bottom:10px;">RANK ${r.rank}</h2>
+          ${r.mode==='EXAM'?`<div class="academy-result">今回の検定: ${examLabel(examRank(r.cpm,r.accuracy))} ／ 最高取得: ${examLabel(r.stats.examRank)}</div>`:''}
           ${
             r.leveledUp
               ? `<div style="background:rgba(250,204,21,0.2); border:2px solid #fde047; border-radius:6px; padding:6px; margin-bottom:10px; font-weight:700; color:#fef08a;">🎉 LEVEL UP! Lv.${r.newLevel} になりました！</div>`
@@ -831,14 +859,18 @@ export class TypingWorldApp {
           <p style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">
             国名・食べ物・学校・日常会話・ことわざなど、多彩な問題でタイピングを学ぼう！
           </p>
+          ${this.trainingError?`<p role="alert" style="color:#fca5a5">${escapeHtml(this.trainingError)}</p>`:''}
+          <label class="academy-category">問題ジャンル <select id="academy-category" class="form-input"><option value="">すべて</option>${Object.entries(CATEGORY_LABELS).map(([k,v])=>`<option value="${k}" ${this.category===k?'selected':''}>${v}</option>`).join('')}</select></label>
           <div class="submode-bar">
             <button class="rpg-btn rpg-btn-sky" data-start-mode="WORD">単語トレーニング（6問）</button>
             <button class="rpg-btn" data-start-mode="SENTENCE">長文トレーニング（5問）</button>
             <button class="rpg-btn rpg-btn-emerald" data-start-mode="WEAK_POINT">苦手キー克服</button>
             <button class="rpg-btn rpg-btn-secondary" data-start-mode="DAILY_TEST">デイリーテスト（8問）</button>
+            <button class="rpg-btn rpg-btn-emerald" data-start-mode="FOCUS">集中タイピング（最大20問）</button>
+            <button class="rpg-btn rpg-btn-sky" data-start-mode="EXAM">タイピング検定（60秒）</button>
           </div>
           <div style="font-size:12px; color:#94a3b8;">
-            累計最高速度：<strong style="color:#38bdf8;">${stats?.bestCpm ?? 0} 文字/分</strong> ／
+            取得級・段：<strong style="color:#fde047">${examLabel(stats?.examRank)}</strong> ／ 累計最高速度：<strong style="color:#38bdf8;">${stats?.bestCpm ?? 0} 文字/分</strong> ／
             平均正確率：<strong style="color:#4ade80;">${stats?.avgAccuracy ?? 100}%</strong> ／
             苦手キー：${
               topWeak.length > 0
@@ -846,6 +878,8 @@ export class TypingWorldApp {
                 : 'まだ記録がありません'
             }
           </div>
+          <details class="academy-details"><summary>検定の合格基準（日本語中心）</summary><div class="academy-ranks">${EXAM_LEVELS.map(l=>`<div>${l.label}<br>${l.cpm} CPM / ${l.accuracy}%</div>`).join('')}</div></details>
+          <details class="academy-details" open><summary>キーボード弱点分析</summary><p>緑:95%以上 / 黄:85%以上 / 赤:85%未満 / 灰:未計測。入力間隔は前の入力からの時間です。</p><div class="academy-keyboard">${['1234567890','QWERTYUIOP','ASDFGHJKL','ZXCVBNM'].map(row=>`<div class="academy-keyrow">${[...row].map(k=>{const v=stats?.keyStats?.[k.toLowerCase()];const n=(v?.hits??0)+(v?.misses??0);const a=n?Math.round(100*v!.hits/n):null;const cls=a===null?'unknown':a>=95?'good':a>=85?'medium':'weak';return `<div class="academy-key ${cls}" title="${n}回 / 平均入力間隔 ${v?.intervalSamples?Math.round(v.intervalSumMs/v.intervalSamples)+'ms':'未計測'}"><b>${k}</b><small>${a===null?'—':a+'%'}</small></div>`;}).join('')}</div>`).join('')}</div></details>
         </div>
       `;
     }
@@ -860,7 +894,7 @@ export class TypingWorldApp {
             <button class="rpg-btn rpg-btn-secondary" id="btn-back-lobby" style="min-height:34px; padding:5px 12px; font-size:12px;">
               ◀ 街へ戻る
             </button>
-            <span class="pixel-title" style="font-size:16px; color:#fde047;">TRAINING DOJO</span>
+            <span class="pixel-title" style="font-size:16px; color:#fde047;">${this.focusMode?'FOCUS / EXAM':'TRAINING DOJO'}</span>
           </div>
           <div class="dojo-metrics">
             <div class="metric-chip">速度 <strong id="live-cpm">${this.computeLiveCpm()}</strong></div>
@@ -893,10 +927,11 @@ export class TypingWorldApp {
     });
     this.overlay.querySelector('#btn-abort-run')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');
-      this.trainingRunning = false;
+      this.trainingRunning = false;this.stopExamTimer();this.setFocusMode(false);
       this.render();
     });
 
+    this.overlay.querySelector<HTMLSelectElement>('#academy-category')?.addEventListener('change',e=>{this.category=((e.target as HTMLSelectElement).value||undefined) as TypingQuestion['category']|undefined;});
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-start-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const m = btn.dataset.startMode as TrainingSubMode;
