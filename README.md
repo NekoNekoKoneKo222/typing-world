@@ -2,12 +2,12 @@
 
 元の16bit RPG型タイピングゲームを、Pillowfortやプレビュー用アカウントに依存せず実行するためのソース一式です。フロントエンドとAPIを同じWeb Serviceで配信します。GitHub PagesではなくRenderのWeb Serviceを使用してください。
 
-## GitHub & Render で公開（無料枠で試す）
+## GitHub & Render + Neon で公開（無料枠で試す）
 
 1. ZIPを展開し、中身（`package.json`, `render.yaml`, `index.html`, `client/`, `server/`, `shared/`, `assets/`, `.github/` など）をGitHubリポジトリのルートにアップロードします。旧版がある場合はバックアップしてから不要になった `pillowfort/`、旧 `dist/`、旧 `database/`、旧 `server/package.json` を取り除いてください。`.env`や実データをコミットしないでください。
 2. https://dashboard.render.com/ → New → Blueprint → GitHubリポジトリを選択します。
-3. `OWNER_PASSWORD` に自分だけが知る18〜128文字の強いパスワードを設定します。`AUTH_SECRET` はBlueprintが自動生成し、`DATABASE_URL` は作成したPostgreSQLに接続されます。
-4. 無料Web Serviceと無料PostgreSQLが選択されていることを確認して作成します。初回起動で保存テーブルとOWNERアカウントを作成します。手動マイグレーションやデータ投入は不要です。
+3. `OWNER_PASSWORD` に自分だけが知る18〜128文字の強いパスワードを設定します。`AUTH_SECRET` はBlueprintが自動生成し、`DATABASE_URL` にはNeon PostgreSQLの接続文字列を設定します。
+4. 無料Web Serviceを選択し、Neonの無料プロジェクトを使用します。初回起動で保存テーブルとOWNERアカウントを作成します。手動マイグレーションやデータ投入は不要です。
 5. Web Serviceの公開URLへアクセスし「アカウントでログイン」を選択します。IDは `TW-OWNER-01`、パスワードは手順3で設定したものです。
 6. ロビーの「/admin」→ クラス作成 → 生成されたクラスIDを参加者へ配布。生徒は表示名とクラスIDで登録し、自動発行された18文字のパスワードでログインできます。必要に応じて登録済みアカウントの権限を管理画面で先生に変更できます。
 
@@ -26,7 +26,7 @@
 
 環境変数：`NODE_ENV=production`, `AUTH_SECRET`（32文字以上のランダムな秘密鍵）, `OWNER_PASSWORD`（18〜128文字）, `DATABASE_URL`（PostgreSQL接続文字列）。Renderの`PORT`は自動で利用します。外部DBを使う場合はWeb Serviceを手動作成し、そのDBの接続文字列を設定してください。
 
-**注意:** Render無料Web Serviceは15分間の無通信で休止します。無料Render Postgresは作成から30日で期限切れになります。長期保存には継続利用可能なPostgreSQLとバックアップを利用してください。無料Web Serviceのローカルファイルに本番データは保存しません。https://render.com/docs/free
+**注意:** Render無料Web Serviceは15分間の無通信で休止します。Neonの無料枠には使用量上限があるため、利用状況を確認してください。長期保存には継続利用可能なPostgreSQLとバックアップを利用してください。無料Web Serviceのローカルファイルに本番データは保存しません。https://render.com/docs/free
 
 ## ローカル開発
 
@@ -47,4 +47,4 @@ http://localhost:3001 を開きます。開発モードかつDATABASE_URL未設�
 - ルーム作成・参加、最大8人のタイピングレースはHTTPポーリングで同期（約0.9秒間隔）。共同ボス・爆弾リレーはCPU練習のみ。対戦中ルームは再起動で消えます。複数インスタンスへのスケールアウトは未対応。
 - 得点の範囲検証はあるものの、入力履歴の完全なサーバー検証や不正対戦防止は未実装です。学校で実際の成績評価に利用する前に、負荷・セキュリティ・プライバシーの確認を行ってください。表示名には本名などの個人情報を使用しない運用を推奨します。
 - ログインセッションはブラウザのメモリに保持し、再読み込み後は再ログインが必要です。
-- GitHub ActionsにビルドとAPIテストを追加。Renderの実デプロイはリポジトリ接続後に確認してください。
+- GitHub ActionsにビルドとAPIテストを追加。Renderは既存サービスを使用し、GitHub mainへの変更で自動デプロイします。
