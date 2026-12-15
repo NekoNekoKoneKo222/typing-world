@@ -1,3 +1,4 @@
+import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import { RomajiTypingFSM } from '../../../shared/typing/romajiEngine.js';
 import type {
@@ -133,6 +134,7 @@ export class OnlineModeController {
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
+    if(!validTypingKey(e))return;
     if (!this.matchRunning || !this.fsm) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') {
@@ -461,13 +463,7 @@ export class OnlineModeController {
       this.render();
     });
     const inp = this.overlay.querySelector<HTMLInputElement>('#online-mobile-input');
-    inp?.addEventListener('input', async () => {
-      const val = inp.value;
-      inp.value = '';
-      for (const ch of val) {
-        if (/^[a-zA-Z0-9\-,.!? ]$/.test(ch)) this.processChar(ch.toLowerCase());
-      }
-    });
+    bindTypingInput(inp,ch=>this.processChar(ch));
   }
 
   private renderRoomsTab(): string {

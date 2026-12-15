@@ -873,3 +873,6 @@ html,body,#app-overlay,#app-overlay *{touch-action:manipulation;-webkit-tap-high
 @keyframes tw-clear-fade{0%,100%{opacity:0}18%,78%{opacity:1}}
 @keyframes tw-clear-title{0%{transform:translateY(10px) scale(.96)}24%,78%{transform:translateY(0) scale(1)}100%{transform:translateY(-4px) scale(1)}}
 @media(prefers-reduced-motion:reduce){.clear-cinematic{display:none;animation:none!important}}
+
+/* Preserve scrolling while suppressing double-tap magnification on touch devices. */
+@media(pointer:coarse){html,body,#app-overlay,#app-overlay *{touch-action:pan-x pan-y;-webkit-touch-callout:none;}#game-canvas,.clear-cinematic{touch-action:none;}#app-overlay input,#app-overlay textarea,#app-overlay select{font-size:16px!important;-webkit-touch-callout:default;}}

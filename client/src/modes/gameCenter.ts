@@ -1,3 +1,4 @@
+import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import {
   BATTLE_DEFENSE_WORDS,
@@ -488,6 +489,7 @@ export class GameCenterController {
 
   // ==================== INPUT HANDLING ====================
   public handleKeyDown(e: KeyboardEvent): void {
+    if(!validTypingKey(e))return;
     if (!this.running || !this.fsm) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -1441,14 +1443,6 @@ export class GameCenterController {
     this.overlay.querySelector('#gc-btn-focus')?.addEventListener('click', () => {
       hidden?.focus();
     });
-    hidden?.addEventListener('input', () => {
-      const val = hidden.value;
-      hidden.value = '';
-      for (const ch of val) {
-        if (/^[a-zA-Z0-9\-,.!? ]$/.test(ch)) {
-          this.processTypingChar(ch.toLowerCase());
-        }
-      }
-    });
+    bindTypingInput(hidden,ch=>this.processTypingChar(ch));
   }
 }

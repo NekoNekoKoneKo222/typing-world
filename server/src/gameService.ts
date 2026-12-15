@@ -1218,7 +1218,9 @@ export class GameService {
   public updateRoomProgress(id:string,progress:number,score:number,cpm:number): OnlineRoomInfo {
     const r=this.roomInfo(id);if(r.status!=='PLAYING')return r;
     if(![progress,score,cpm].every(Number.isFinite)||progress<0||progress>100||score<0||score>50000||cpm<0||cpm>1200)throw Error('不正な進行データ');
-    const p=r.participants.find(p=>p.id===this.activeUserId)!;p.progress=Math.max(p.progress,progress);p.score=Math.max(p.score,score);p.cpm=cpm;
+    const p=r.participants.find(p=>p.id===this.activeUserId)!;const elapsed=Math.max(0,Date.now()-(r.matchStartedAt??Date.now()));
+    if(r.playMode==='VERSUS_RACE'&&r.participants.filter(x=>!x.isBot).length>1&&progress===100&&elapsed<3000)throw Error('対戦の進行速度が不正です');
+    p.progress=Math.max(p.progress,progress);p.score=Math.max(p.score,score);p.cpm=cpm;
     if(progress===100 && r.participants.filter(p=>!p.isBot).length>1){r.status='FINISHED';r.winnerId=p.id;}return r;
   }
   public finishRoom(id:string): void {const r=this.roomInfo(id); if(r.hostId===this.activeUserId && r.participants.filter(p=>!p.isBot).length===1)r.status='FINISHED';}

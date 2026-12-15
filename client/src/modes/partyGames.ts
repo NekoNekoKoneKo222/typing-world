@@ -1,3 +1,4 @@
+import { bindTypingInput, validTypingKey } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import {
   PARTY_MINIGAMES,
@@ -96,6 +97,7 @@ export class PartyEventsController {
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
+    if(!validTypingKey(e))return;
     if (!this.running || !this.fsm) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') {
@@ -426,13 +428,7 @@ export class PartyEventsController {
       this.render();
     });
     const inp = this.overlay.querySelector<HTMLInputElement>('#party-mobile-input');
-    inp?.addEventListener('input', () => {
-      const val = inp.value;
-      inp.value = '';
-      for (const ch of val) {
-        if (/^[a-zA-Z0-9\-,.!? ]$/.test(ch)) this.processChar(ch.toLowerCase());
-      }
-    });
+    bindTypingInput(inp,ch=>this.processChar(ch));
   }
 
   private renderPartyTab(): string {

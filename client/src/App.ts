@@ -1,3 +1,4 @@
+import { bindTypingInput, validTypingKey } from './services/typingInput.js';
 import { petLevel, petAffinity } from '../../shared/constants/evolution.js';
 import type { TypingSessionSubmission } from '../../shared/types/index.js';
 import { CATEGORY_LABELS, EXAM_LEVELS, EXAM_SECONDS, examLabel, examRank } from '../../shared/constants/academy.js';
@@ -330,6 +331,7 @@ export class TypingWorldApp {
   }
 
   private handleGlobalKeyDown(e: KeyboardEvent): void {
+    if(!validTypingKey(e))return;
     if (this.view === 'gamecenter') {
       this.gameCenter.handleKeyDown(e);
       return;
@@ -992,14 +994,6 @@ export class TypingWorldApp {
     this.overlay.querySelector('#btn-focus-kbd')?.addEventListener('click', () => {
       hiddenInput?.focus();
     });
-    hiddenInput?.addEventListener('input', () => {
-      const val = hiddenInput.value;
-      hiddenInput.value = '';
-      for (const ch of val) {
-        if (/^[a-zA-Z0-9\-,.!? ]$/.test(ch)) {
-          this.processTypingChar(ch.toLowerCase());
-        }
-      }
-    });
+    bindTypingInput(hiddenInput,ch=>this.processTypingChar(ch));
   }
 }
