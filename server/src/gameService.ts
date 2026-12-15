@@ -141,8 +141,19 @@ export class GameService {
   private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
   private questions: TypingQuestion[] = [...INITIAL_TYPING_QUESTIONS];
   private learningCatalogVersion = 2;
+  private customCosmetics:CosmeticItem[]=[];
+  private giftHistory:{actor:string;recipient:string;itemId:string;at:string}[]=[];
+  private schoolMode=false;
+  private customEvent:{name:string;targetCpm:number;endsAt:string;results:Record<string,{name:string;cpm:number}>}|null=null;
+  private catalog():CosmeticItem[]{return [...COSMETIC_CATALOG,...this.customCosmetics];}
+  public isSchoolMode():boolean{return this.schoolMode;}
+  public setSchoolMode(enabled:boolean):boolean{this.requireRole('ADMIN');this.schoolMode=enabled===true;return this.schoolMode;}
+  public createCosmetic(category:string,name:string,color:string,description:string):CosmeticItem{this.requireRole('ADMIN');if(!['SKIN','PET','TITLE'].includes(category)||!name.trim()||name.length>32||!/^#[0-9a-f]{6}$/i.test(color)||this.customCosmetics.length>=200)throw Error('登録内容が不正です');const item:CosmeticItem={id:'custom-'+randomUUID(),category:category as CosmeticItem['category'],nameJa:name.trim(),description:description.slice(0,100),accentColor:color,glyph:category==='PET'?'PET':category==='SKIN'?'SKIN':'TITLE',priceCoins:0,giftOnly:true};this.customCosmetics.push(item);return item;}
+  public createTypingEvent(name:string,targetCpm:number,minutes:number):void{this.requireRole('ADMIN');if(!name.trim()||name.length>50||!Number.isInteger(targetCpm)||targetCpm<10||targetCpm>1200||!Number.isInteger(minutes)||minutes<1||minutes>10080)throw Error('イベント設定が不正です');this.customEvent={name:name.trim(),targetCpm,endsAt:new Date(Date.now()+minutes*60000).toISOString(),results:{}};}
+  public markGiftsRead():void{const p=this.getWorldProgress();for(const g of p.gifts??[])g.read=true;}
+  public bulkGift(scope:string,itemId:string):number{const actor=this.requireRole('ADMIN');const item=this.catalog().find(c=>c.id===itemId);if(!item)throw Error('アイテムが見つかりません');if(scope!=='ALL'&&!this.classes.has(scope))throw Error('クラスが見つかりません');let n=0;for(const u of this.users.values()){if(u.isActive&&(scope==='ALL'||u.profile.classId===scope)&&(u.userId===actor.userId||this.canManageUser(u))&&!this.giftCosmetic(u.accountCode,itemId).alreadyOwned)n++;}return n;}
   private growPet(user:StoredUser,correct:number,accuracy:number,durationMs:number):void {const prog=this.getWorldProgress();const pet=prog.equipped.pet;prog.petExp??={};prog.petExp[pet]=Math.min(250000,(prog.petExp[pet]??0)+correct);user.stats.totalCorrect=(user.stats.totalCorrect??0)+correct;if(accuracy===100&&correct>=20&&durationMs>=5000)user.stats.perfectRuns=(user.stats.perfectRuns??0)+1;for(const id of unlockEvolution(user.stats,prog))if(!prog.ownedCosmetics.includes(id))prog.ownedCosmetics.push(id);}
-  public favoritePet(id:string):boolean{const p=this.getWorldProgress();if(!p.ownedCosmetics.includes(id)||!COSMETIC_CATALOG.some(c=>c.id===id&&c.category==='PET'))throw Error('未所持のペットです');p.favoritePets??=[];if(p.favoritePets.includes(id)){p.favoritePets=p.favoritePets.filter(x=>x!==id);return false;}p.favoritePets.push(id);return true;}
+  public favoritePet(id:string):boolean{const p=this.getWorldProgress();if(!p.ownedCosmetics.includes(id)||!this.catalog().some(c=>c.id===id&&c.category==='PET'))throw Error('未所持のペットです');p.favoritePets??=[];if(p.favoritePets.includes(id)){p.favoritePets=p.favoritePets.filter(x=>x!==id);return false;}p.favoritePets.push(id);return true;}
   private recordLearning(user: StoredUser, mode: string, cpm: number, accuracy: number, durationMs: number, completedWords: number): void {
     const stats=user.stats;
     const prev=stats.measuredSessions ?? stats.totalSessions;
@@ -170,10 +181,11 @@ export class GameService {
   private isOnline(id: string): boolean { return Date.now() - (this.seen.get(id) || 0) < 45000; }
   public dump(): any {
     return { users: [...this.users], classes: [...this.classes], announcements: this.announcements,
-      questions: this.questions, learningCatalogVersion: this.learningCatalogVersion, friends: [...this.friendsByUser], progress: [...this.worldProgressByUser],
+      questions: this.questions, learningCatalogVersion: this.learningCatalogVersion, customCosmetics:this.customCosmetics,giftHistory:this.giftHistory,schoolMode:this.schoolMode,customEvent:this.customEvent, friends: [...this.friendsByUser], progress: [...this.worldProgressByUser],
       event: this.activeEventId, standings: this.tournamentStandings, maintenance: this.maintenance };
   }
   public restore(data: any): void {
+    this.customCosmetics=data.customCosmetics??[];this.giftHistory=data.giftHistory??[];this.schoolMode=data.schoolMode===true;this.customEvent=data.customEvent??null;
     this.users = new Map(data.users); this.classes = new Map(data.classes);
     this.announcements = data.announcements; this.questions = data.questions;
     this.learningCatalogVersion = data.learningCatalogVersion ?? 0;
@@ -199,7 +211,7 @@ export class GameService {
     this.touch(u.userId);
     const classes = hasRolePermission(u.role, 'TEACHER') ? this.listClasses() : [];
     return { user: { userId: u.userId, profile: u.profile, stats: u.stats, role: u.role },
-      progress: this.getWorldProgress(), questions: this.questions, event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance,
+      progress: this.getWorldProgress(), cosmetics:this.catalog(), schoolMode:this.schoolMode,customEvent:this.customEvent?{name:this.customEvent.name,targetCpm:this.customEvent.targetCpm,endsAt:this.customEvent.endsAt,results:Object.values(this.customEvent.results).sort((a,b)=>b.cpm-a.cpm).slice(0,50)}:null,giftHistory:hasRolePermission(u.role,'ADMIN')?this.giftHistory:[], questions: this.questions, event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance,
       announcements: this.announcements, rankings: Object.fromEntries(['GLOBAL','CLASS'].flatMap(scope => ['CPM','ACCURACY','LEVEL','SCORE'].map(sort => [scope+':'+sort,this.getRankings(scope as RankingScope,sort as RankingSortBy)]))),
       rooms: this.listPublicRooms(), friends: this.getFriends(), standings: this.getTournamentStandings(), classes,
       members: Object.fromEntries(classes.map(c=>[c.id,this.getClassMembers(c.id)])),
@@ -509,6 +521,7 @@ export class GameService {
     const leveledUp = this.applyRewards(user, expGained, coinsGained);
 
     if(sub.mode==='EXAM')user.stats.examRank=Math.max(user.stats.examRank??0,examRank(cpm,accuracy));
+    if(this.customEvent&&sub.mode==='EXAM'&&Date.parse(this.customEvent.endsAt)>Date.now()){const old=this.customEvent.results[user.userId];if(accuracy>=90&&cpm>=(old?.cpm??0))this.customEvent.results[user.userId]={name:user.profile.displayName,cpm};}
     if(sub.mode==='GHOST')user.stats.ghostBest=Math.max(user.stats.ghostBest??0,correct);
     if(sub.sessionId)user.stats.submittedSessionIds=[sub.sessionId,...(user.stats.submittedSessionIds??[])].slice(0,512);
     if(sub.pairMisses){user.stats.pairMisses??={};for(const [pair,n] of Object.entries(sub.pairMisses)){if(/^[a-z]{2}$/.test(pair)&&Number.isInteger(n)&&n>0&&n<=miss)user.stats.pairMisses[pair]=(user.stats.pairMisses[pair]??0)+n;}}
@@ -931,16 +944,16 @@ export class GameService {
     const target=[...this.users.values()].find(u=>u.accountCode===accountCode.trim().toUpperCase()&&u.isActive);
     if(!target)throw Error('対象アカウントが見つかりません。');
     if(target.userId!==actor.userId&&!this.canManageUser(target))throw Error('対象アカウントの管理権限がありません。');
-    const item=COSMETIC_CATALOG.find(c=>c.id===itemId);if(!item)throw Error('アイテムが見つかりません。');
+    const item=this.catalog().find(c=>c.id===itemId);if(!item)throw Error('アイテムが見つかりません。');
     const prog=this.worldProgressByUser.get(target.userId)??createDefaultWorldProgress();
-    const alreadyOwned=prog.ownedCosmetics.includes(item.id);if(!alreadyOwned)prog.ownedCosmetics.push(item.id);this.worldProgressByUser.set(target.userId,prog);
+    const alreadyOwned=prog.ownedCosmetics.includes(item.id);if(!alreadyOwned){prog.ownedCosmetics.push(item.id);prog.gifts??=[];prog.gifts.unshift({id:randomUUID(),itemId,from:actor.profile.displayName,at:new Date().toISOString(),read:false});prog.gifts=prog.gifts.slice(0,100);this.giftHistory.unshift({actor:actor.profile.displayName,recipient:target.profile.displayName,itemId,at:new Date().toISOString()});this.giftHistory=this.giftHistory.slice(0,500);}this.worldProgressByUser.set(target.userId,prog);
     return {name:item.nameJa,recipient:target.profile.displayName,alreadyOwned};
   }
 
   public async buyOrEquipCosmetic(itemId: string): Promise<{ action: 'bought' | 'equipped'; item: CosmeticItem }> {
     const user = this.getActiveUser();
     if (!user) throw new Error('ログインが必要です。');
-    const item = COSMETIC_CATALOG.find((c) => c.id === itemId);
+    const item = this.catalog().find((c) => c.id === itemId);
     if (!item) throw new Error('アイテムが見つかりません。');
     const prog = this.getWorldProgress();
 

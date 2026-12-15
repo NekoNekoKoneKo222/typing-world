@@ -74,12 +74,12 @@ export class TypingWorldApp {
   private offlineQueue():{userId:string;submission:TypingSessionSubmission}[]{try{return JSON.parse(localStorage.getItem('tw-pending-training')||'[]');}catch{return [];}}
   private async flushOffline():Promise<void>{const user=apiClient.getActiveUser();if(!user||!navigator.onLine||this.offlineSyncing)return;this.offlineSyncing=true;try{let queue=this.offlineQueue();for(const entry of [...queue]){if(entry.userId!==user.userId)continue;try{await apiClient.submitTrainingSession(entry.submission);}catch(e){if(!(e instanceof Error&&e.message==='SESSION_ALREADY_SAVED'))break;}queue=queue.filter(x=>x.submission.sessionId!==entry.submission.sessionId);localStorage.setItem('tw-pending-training',JSON.stringify(queue));}if(this.view==='lobby'){this.lobbyData=await apiClient.getLobbyBootstrap();this.render();}}catch{}finally{this.offlineSyncing=false;}}
   private researchHtml(stats:TypingStatsSummary|undefined):string{const hist=stats?.recentSessions??[];const chart=(days:number)=>{const since=Date.now()-days*86400000;const rows=hist.filter(r=>Date.parse(r.createdAt)>=since).reverse();const max=Math.max(100,...rows.map(r=>r.cpm));return rows.length?`<div class="evo-chart">${rows.map(r=>`<div title="${escapeHtml(new Date(r.createdAt).toLocaleString('ja-JP'))} / ${r.cpm} CPM" style="height:${Math.max(3,100*r.cpm/max)}%"></div>`).join('')}</div><p>${rows.length}回 / 平均 ${Math.round(rows.reduce((s,r)=>s+r.cpm,0)/rows.length)} CPM</p>`:'記録なし';};const avg=stats?.avgCpm??0,acc=stats?.avgAccuracy??0;const long=hist.filter(r=>r.durationMs>=60000);const consistency=hist.length>=2?Math.max(0,100-Math.round(Math.sqrt(hist.reduce((s,r)=>s+(r.cpm-avg)**2,0)/hist.length)/Math.max(1,avg)*100)):0;return `<details class="academy-details"><summary>タイピング研究所 / 成長グラフ</summary><p>速度 ${avg} CPM・正確性 ${acc}%・60秒以上の練習 ${long.length}回・速度安定度 ${hist.length>=2?consistency+'%':'未計測'}・計測キー ${Object.keys(stats?.keyStats??{}).length}種類</p><p>累計正打 ${stats?.totalCorrect??0} / 完璧な練習 ${stats?.perfectRuns??0}回</p>${[1,7,30].map(d=>`<h4>直近${d}日</h4>${chart(d)}`).join('')}<p>直近50回の記録を表示。おすすめ：${acc<95?'苦手キー克服':long.length<3?'エンドレス・長文':'ゴースト対戦'}</p></details>`;}
-  private preferences={effects:'normal',textSize:'normal',muted:false};
-  private applyPreferences():void {document.body.classList.toggle('large-typing-text',this.preferences.textSize==='large');this.canvasRenderer.setEffects(this.preferences.effects==='normal');soundManager.setMuted(this.preferences.muted);}
-  private loadPreferences():void {try{const raw=JSON.parse(localStorage.getItem('tw-preferences')||'{}');this.preferences={effects:raw.effects==='low'?'low':'normal',textSize:raw.textSize==='large'?'large':'normal',muted:raw.muted===true};}catch{}this.applyPreferences();}
+  private preferences={effects:'normal',textSize:'normal',muted:false,bgm:100,sfx:100,theme:'dark',font:'mono',romaji:'flex'};
+  private applyPreferences():void {document.body.classList.toggle('large-typing-text',this.preferences.textSize==='large');this.canvasRenderer.setEffects(this.preferences.effects==='normal');soundManager.setMuted(this.preferences.muted);soundManager.setVolumes(this.preferences.bgm/100,this.preferences.sfx/100);document.body.classList.toggle('tw-light',this.preferences.theme==='light');document.body.classList.toggle('tw-font-sans',this.preferences.font==='sans');}
+  private loadPreferences():void {try{const raw=JSON.parse(localStorage.getItem('tw-preferences')||'{}');this.preferences={effects:raw.effects==='low'?'low':'normal',textSize:raw.textSize==='large'?'large':'normal',muted:raw.muted===true,bgm:Number.isFinite(raw.bgm)?Math.max(0,Math.min(100,raw.bgm)):100,sfx:Number.isFinite(raw.sfx)?Math.max(0,Math.min(100,raw.sfx)):100,theme:raw.theme==='light'?'light':'dark',font:raw.font==='sans'?'sans':'mono',romaji:raw.romaji==='canonical'?'canonical':'flex'};}catch{}this.applyPreferences();}
   private storePreferences():void {try{localStorage.setItem('tw-preferences',JSON.stringify(this.preferences));}catch{}this.applyPreferences();}
-  private syncCosmetics():void {const p=this.lobbyData?.profile;const equipped=this.lobbyData?.worldProgress.equipped;if(!p||!equipped){this.canvasRenderer.setCosmetics('#38bdf8','slime_mint','');return;}const skin=COSMETIC_CATALOG.find(c=>c.id===equipped.skin);this.canvasRenderer.setCosmetics(skin?.accentColor??'#38bdf8',equipped.pet,equipped.title);}
-  private renderSettings():void {this.overlay.innerHTML=`<div class="lobby-shell"><section class="rpg-panel interactive" style="padding:20px;max-width:600px;width:100%;margin:auto"><h2>設定</h2><div class="tw-settings"><label>演出 <select id="pref-effects" class="form-input"><option value="normal" ${this.preferences.effects==='normal'?'selected':''}>通常（強い点滅なし）</option><option value="low" ${this.preferences.effects==='low'?'selected':''}>軽量・動き控えめ</option></select></label><label>文字サイズ <select id="pref-text" class="form-input"><option value="normal" ${this.preferences.textSize==='normal'?'selected':''}>標準</option><option value="large" ${this.preferences.textSize==='large'?'selected':''}>大きめ</option></select></label><label><input id="pref-mute" type="checkbox" ${this.preferences.muted?'checked':''}> 音声をミュート</label></div><p style="font-size:12px;color:#aebed0;margin:12px 0">設定はこの端末に保存します。長時間の練習では適度に休憩しましょう。</p><button class="rpg-btn" id="pref-back">ロビーに戻る</button></section></div>`;const update=()=>{this.preferences.effects=this.overlay.querySelector<HTMLSelectElement>('#pref-effects')!.value;this.preferences.textSize=this.overlay.querySelector<HTMLSelectElement>('#pref-text')!.value;this.preferences.muted=this.overlay.querySelector<HTMLInputElement>('#pref-mute')!.checked;this.storePreferences();};this.overlay.querySelectorAll('#pref-effects,#pref-text,#pref-mute').forEach(el=>el.addEventListener('change',update));this.overlay.querySelector('#pref-back')?.addEventListener('click',()=>void this.enterLobby());}
+  private syncCosmetics():void {const p=this.lobbyData?.profile;const equipped=this.lobbyData?.worldProgress.equipped;if(!p||!equipped){this.canvasRenderer.setCosmetics('#38bdf8','slime_mint','');return;}const skin=apiClient.getCosmetics().find(c=>c.id===equipped.skin);this.canvasRenderer.setCosmetics(skin?.accentColor??'#38bdf8',equipped.pet,equipped.title);}
+  private renderSettings():void {this.overlay.innerHTML=`<div class="lobby-shell"><section class="rpg-panel interactive" style="padding:20px;max-width:600px;width:100%;margin:auto"><h2>設定</h2><div class="tw-settings"><label>演出 <select id="pref-effects" class="form-input"><option value="normal" ${this.preferences.effects==='normal'?'selected':''}>通常（強い点滅なし）</option><option value="low" ${this.preferences.effects==='low'?'selected':''}>軽量・動き控えめ</option></select></label><label>文字サイズ <select id="pref-text" class="form-input"><option value="normal" ${this.preferences.textSize==='normal'?'selected':''}>標準</option><option value="large" ${this.preferences.textSize==='large'?'selected':''}>大きめ</option></select></label><label>BGM <input id="pref-bgm" type="range" min="0" max="100" value="${this.preferences.bgm}"></label><label>効果音 <input id="pref-sfx" type="range" min="0" max="100" value="${this.preferences.sfx}"></label><label>配色 <select id="pref-theme" class="form-input"><option value="dark" ${this.preferences.theme==='dark'?'selected':''}>ダーク</option><option value="light" ${this.preferences.theme==='light'?'selected':''}>ライト</option></select></label><label>文字フォント <select id="pref-font" class="form-input"><option value="mono" ${this.preferences.font==='mono'?'selected':''}>等幅</option><option value="sans" ${this.preferences.font==='sans'?'selected':''}>ゴシック</option></select></label><label>ローマ字 <select id="pref-romaji" class="form-input"><option value="flex" ${this.preferences.romaji==='flex'?'selected':''}>柔軟入力</option><option value="canonical" ${this.preferences.romaji==='canonical'?'selected':''}>表示どおり（道場のみ）</option></select></label><label><input id="pref-mute" type="checkbox" ${this.preferences.muted?'checked':''}> 音声をミュート</label></div><p style="font-size:12px;color:#aebed0;margin:12px 0">設定はこの端末に保存します。長時間の練習では適度に休憩しましょう。</p><button class="rpg-btn" id="pref-back">ロビーに戻る</button></section></div>`;const update=()=>{this.preferences.effects=this.overlay.querySelector<HTMLSelectElement>('#pref-effects')!.value;this.preferences.textSize=this.overlay.querySelector<HTMLSelectElement>('#pref-text')!.value;this.preferences.muted=this.overlay.querySelector<HTMLInputElement>('#pref-mute')!.checked;this.preferences.bgm=Number(this.overlay.querySelector<HTMLInputElement>('#pref-bgm')!.value);this.preferences.sfx=Number(this.overlay.querySelector<HTMLInputElement>('#pref-sfx')!.value);this.preferences.theme=this.overlay.querySelector<HTMLSelectElement>('#pref-theme')!.value;this.preferences.font=this.overlay.querySelector<HTMLSelectElement>('#pref-font')!.value;this.preferences.romaji=this.overlay.querySelector<HTMLSelectElement>('#pref-romaji')!.value;this.storePreferences();};this.overlay.querySelectorAll('#pref-effects,#pref-text,#pref-mute,#pref-bgm,#pref-sfx,#pref-theme,#pref-font,#pref-romaji').forEach(el=>el.addEventListener('change',update));this.overlay.querySelector('#pref-back')?.addEventListener('click',()=>void this.enterLobby());}
   private trainingResult: VerifiedTypingResult | null = null;
   private questions: TypingQuestion[] = [];
   private qIndex = 0;
@@ -259,6 +259,7 @@ export class TypingWorldApp {
   }
 
   private openGameCenter(initialMode: GameCenterMode | null = null): void {
+    if(apiClient.isSchoolMode()){this.openTrainingDojo();return;}
     this.disposeSubControllers();
     this.view = 'gamecenter';
     this.syncWindowGameState();
@@ -273,6 +274,7 @@ export class TypingWorldApp {
   }
 
   private openWorldMode(subView: WorldSubView): void {
+    if(apiClient.isSchoolMode()&&subView!=='collection'){this.openTrainingDojo();return;}
     this.disposeSubControllers();
     this.view = 'world';
     this.syncWindowGameState();
@@ -280,6 +282,7 @@ export class TypingWorldApp {
   }
 
   private openPartyEvents(tab: PartyHubTab): void {
+    if(apiClient.isSchoolMode()){this.openTrainingDojo();return;}
     this.disposeSubControllers();
     this.view = 'party';
     this.syncWindowGameState();
@@ -316,7 +319,7 @@ export class TypingWorldApp {
     this.weakKeys = {};
     this.weakWords = {};this.keyStats={};this.lastInputMs=0;
     this.sessionStartMs = Date.now();
-    this.fsm = new RomajiTypingFSM(this.questions[0].reading);
+    this.fsm = new RomajiTypingFSM(this.questions[0].reading,this.preferences.romaji==='canonical'&&subMode!=='EXAM');
     if(['EXAM','GHOST'].includes(subMode))this.examTimer=window.setInterval(()=>{if(!this.trainingRunning)return;const elapsed=Date.now()-this.sessionStartMs;if(elapsed>=EXAM_SECONDS*1000){void this.finishTrainingRun();return;}this.scheduleTypingHud();},100);
     soundManager.playSfx('btn_click');
     this.syncWindowGameState();
@@ -387,7 +390,7 @@ export class TypingWorldApp {
           void this.finishTrainingRun();
           return;
         }
-        this.fsm = new RomajiTypingFSM(this.questions[this.qIndex%this.questions.length].reading);
+        this.fsm = new RomajiTypingFSM(this.questions[this.qIndex%this.questions.length].reading,this.preferences.romaji==='canonical'&&this.trainingSubMode!=='EXAM');
       }
     } else {
       this.missKeys += 1;
@@ -660,9 +663,9 @@ export class TypingWorldApp {
     const petExp=data.worldProgress.petExp?.[p.petId]??0;
     const expPct = Math.min(100, Math.round((p.exp / Math.max(1, p.nextLevelExp)) * 100));
     const canAdmin = hasRolePermission(p.role, 'TEACHER');
-    const iconItem = COSMETIC_CATALOG.find((c) => c.id === p.iconId);
-    const petItem = COSMETIC_CATALOG.find((c) => c.id === p.petId);
-    const skinItem=COSMETIC_CATALOG.find(c=>c.id===p.avatarSkin);this.syncCosmetics();
+    const iconItem = apiClient.getCosmetics().find((c) => c.id === p.iconId);
+    const petItem = apiClient.getCosmetics().find((c) => c.id === p.petId);
+    const skinItem=apiClient.getCosmetics().find(c=>c.id===p.avatarSkin);this.syncCosmetics();
 
     this.overlay.innerHTML = `
       <div class="lobby-shell">
@@ -744,8 +747,11 @@ export class TypingWorldApp {
           </div>
         </section>
 
+        ${apiClient.isSchoolMode()?'<div class="rpg-panel interactive">授業モード：学習を中心に利用できます。</div>':''}
+        ${(()=>{const e=apiClient.getCustomEvent();return e?`<section class="rpg-panel interactive" style="padding:12px"><h3>${escapeHtml(e.name)}</h3><p>検定60秒大会 / 目標 ${e.targetCpm} CPM / 正答率90%以上 / ${escapeHtml(new Date(e.endsAt).toLocaleString('ja-JP'))}まで</p>${e.results.slice(0,10).map((r,i)=>`<div>${i+1}. ${escapeHtml(r.name)} ${r.cpm} CPM</div>`).join('')}</section>`:'';})()}
+        <details class="rpg-panel interactive" style="padding:10px"><summary>プレゼントボックス (${(data.worldProgress.gifts??[]).filter(g=>!g.read).length}件の新着)</summary>${(data.worldProgress.gifts??[]).map(g=>`<div>${escapeHtml(apiClient.getCosmetics().find(c=>c.id===g.itemId)?.nameJa??g.itemId)} / ${escapeHtml(g.from)} / ${escapeHtml(new Date(g.at).toLocaleDateString('ja-JP'))}</div>`).join('')||'プレゼントはありません'}<button id="gift-read" class="rpg-btn">確認済みにする</button></details>
         <section class="modes-grid">
-          ${GAME_MODES.map(
+          ${GAME_MODES.filter(m=>!apiClient.isSchoolMode()||['TRAINING','RANKING','COLLECTION'].includes(m.id)).map(
             (m) => `
             <button class="mode-card ${m.id === 'PARTY' || m.id === 'ADVENTURE' || m.id === 'FRIENDS' || m.id === 'WORLD' ? 'featured' : ''}" data-mode-id="${m.id}">
               <div class="mode-card-head">
@@ -762,6 +768,7 @@ export class TypingWorldApp {
     `;
 
     if(Date.now()-this.practiceStart>=this.nextRestReminder){this.nextRestReminder+=20*60*1000;const el=document.createElement('p');el.className='rpg-panel interactive';el.textContent='20分ごとに目を休めましょう。遠くを見て、姿勢を整えてから続けてください。';this.overlay.prepend(el);}
+    this.overlay.querySelector('#gift-read')?.addEventListener('click',async()=>{try{await apiClient.markGiftsRead();this.lobbyData=await apiClient.getLobbyBootstrap();this.render();}catch{}});
     this.overlay.querySelector('#btn-settings')?.addEventListener('click',()=>{this.disposeSubControllers();this.view='settings';this.render();});
     this.overlay.querySelector('#btn-mute')?.addEventListener('click', () => {
       this.preferences.muted=soundManager.toggleMute();this.storePreferences();

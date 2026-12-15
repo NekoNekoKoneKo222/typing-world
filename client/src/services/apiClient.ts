@@ -75,6 +75,16 @@ class ApiClient {
   async refresh(){if(!this.refreshTask)this.refreshTask=this.call('snapshot').then(()=>{}).finally(()=>{this.refreshTask=null;});await this.refreshTask;}
   async getLobbyBootstrap():Promise<import('../../../server/src/gameService.js').LobbyBootstrapData>{if(!this.data||Date.now()-this.lastSnapshot>5000)await this.refresh();const d=this.data;return {profile:d.user.profile,stats:d.user.stats,modes:GAME_MODES,announcements:d.announcements,eventBanner:d.banner,activeEvent:d.event,maintenance:d.maintenance,rankings:this.getRankings(),onlineCount:d.onlineCount,connectionMode:'online',worldProgress:d.progress};}
   getActiveUser(): {userId:string;profile:UserProfile;stats:TypingStatsSummary;role:UserRole}|null {return this.data?.user??null;}
+  getCosmetics():CosmeticItem[]{return this.data?.cosmetics??COSMETIC_CATALOG;}
+  isSchoolMode():boolean{return this.data?.schoolMode===true&&this.data?.user?.role==='PLAYER';}
+  getSchoolSetting():boolean{return this.data?.schoolMode===true;}
+  getGiftHistory():{actor:string;recipient:string;itemId:string;at:string}[]{return this.data?.giftHistory??[];}
+  getCustomEvent():{name:string;targetCpm:number;endsAt:string;results:{name:string;cpm:number}[]}|null{return this.data?.customEvent??null;}
+  async bulkGift(scope:string,id:string):Promise<number>{return this.call('bulkGift',[scope,id]);}
+  async createCosmetic(category:string,name:string,color:string,description:string){return this.call('createCosmetic',[category,name,color,description]);}
+  async markGiftsRead(){return this.call('markGiftsRead');}
+  async setSchoolMode(enabled:boolean){return this.call('setSchoolMode',[enabled]);}
+  async createTypingEvent(name:string,target:number,minutes:number){return this.call('createTypingEvent',[name,target,minutes]);}
   getWorldProgress():PlayerWorldProgress{return this.data.progress;}
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
   getEventBanner():EventBannerInfo{return this.data.banner;}

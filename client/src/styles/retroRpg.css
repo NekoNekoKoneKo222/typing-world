@@ -862,3 +862,5 @@ html,body,#app-overlay,#app-overlay *{touch-action:manipulation;-webkit-tap-high
 #game-canvas{touch-action:none;}
 #app-overlay button,#app-overlay [role="button"],#app-overlay .mode-card,#app-overlay .chip-btn,#app-overlay .rpg-btn{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
 @media(pointer:coarse){#app-overlay input,#app-overlay textarea,#app-overlay select{font-size:16px!important;}}
+
+.tw-light{background:#d7e0e5;--text-main:#263441}.tw-light .typing-stage-card,.tw-light .dojo-topbar{background:#e4eaf0;color:#243344;border-color:#94a6b7}.tw-light .romaji-box{background:#ccd7e1;color:#263441}.tw-light .prompt-display-jp,.tw-light .kana-todo,.tw-light .romaji-todo{color:#334155!important}.tw-light .kana-done,.tw-light .romaji-done{color:#216747!important}.tw-font-sans .romaji-box{font-family:system-ui,sans-serif!important}

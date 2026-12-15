@@ -3,7 +3,9 @@ const tracks = new Set<HTMLAudioElement>();
 const Howler: {ctx?:AudioContext;mute:(muted:boolean)=>void} = {mute(muted){for(const a of tracks)a.muted=muted;}};
 class Howl {
   private audio: HTMLAudioElement;
-  constructor(options:{src:string[];loop?:boolean;volume:number}){this.audio=new Audio();this.audio.preload=options.loop?'none':'auto';this.audio.src='/'+options.src[0];this.audio.loop=!!options.loop;this.audio.volume=options.volume;tracks.add(this.audio);}
+  private baseVolume:number;
+  volume(scale:number):void{this.audio.volume=this.baseVolume*scale;}
+  constructor(options:{src:string[];loop?:boolean;volume:number}){this.audio=new Audio();this.audio.preload=options.loop?'none':'auto';this.audio.src='/'+options.src[0];this.audio.loop=!!options.loop;this.baseVolume=options.volume;this.audio.volume=options.volume;tracks.add(this.audio);}
   play(){if(!this.audio.loop)this.audio.currentTime=0;void this.audio.play().catch(()=>{});}
   stop(){this.audio.pause();this.audio.currentTime=0;}
 }
@@ -18,6 +20,8 @@ class SoundManager {
   private muted = false;
   private unlocked = false;
   private lastKeySfx=0;
+  private bgmVolume=1;private sfxVolume=1;
+  public setVolumes(bgm:number,sfx:number):void{this.bgmVolume=Math.max(0,Math.min(1,bgm));this.sfxVolume=Math.max(0,Math.min(1,sfx));for(const a of Object.values(this.bgm??{}))a.volume(this.bgmVolume);for(const a of Object.values(this.sfx??{}))a.volume(this.sfxVolume);if(this.synthMaster&&this.synthCtx)this.synthMaster.gain.setValueAtTime(this.muted?0:.72*this.sfxVolume,this.synthCtx.currentTime);}
 
   // Web Audio API 16-bit Chiptune Synthesizer for enhanced Battle SFX
   private synthCtx: AudioContext | null = null;
@@ -47,7 +51,7 @@ class SoundManager {
       combo_up: new Howl({ src: ['assets/audio/combo_up.wav'], volume: 0.55 }),
       btn_click: new Howl({ src: ['assets/audio/btn_click.wav'], volume: 0.4 }),
       level_up: new Howl({ src: ['assets/audio/level_up.wav'], volume: 0.65 }),
-    };
+    };this.setVolumes(this.bgmVolume,this.sfxVolume);
   }
 
   private ensureSynth(): { ctx: AudioContext; master: GainNode } | null {
@@ -72,7 +76,7 @@ class SoundManager {
 
     if (!this.synthMaster) {
       this.synthMaster = this.synthCtx.createGain();
-      this.synthMaster.gain.value = this.muted ? 0 : 0.72;
+      this.synthMaster.gain.value = this.muted ? 0 : 0.72*this.sfxVolume;
       this.synthMaster.connect(this.synthCtx.destination);
     }
 
@@ -359,7 +363,7 @@ class SoundManager {
     this.muted = !this.muted;
     Howler.mute(this.muted);
     if (this.synthMaster && this.synthCtx) {
-      this.synthMaster.gain.setValueAtTime(this.muted ? 0 : 0.72, this.synthCtx.currentTime);
+      this.synthMaster.gain.setValueAtTime(this.muted ? 0 : 0.72*this.sfxVolume, this.synthCtx.currentTime);
     }
     if (!this.muted && this.unlocked && this.currentTrack !== 'none') {
       this.playBgm(this.currentTrack);

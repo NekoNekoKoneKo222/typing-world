@@ -448,7 +448,7 @@ export class WorldModesController {
       { id: 'DECOR', label: '🏮 街の装飾' },
       { id: 'EMOTE', label: '💬 エモート' },
     ];
-    const items = COSMETIC_CATALOG.filter((c) => c.category === this.shopCategory);
+    const items = apiClient.getCosmetics().filter((c) => c.category === this.shopCategory);
 
     return `
       <div class="rpg-panel interactive" style="padding:14px;">
@@ -480,7 +480,7 @@ export class WorldModesController {
                   <div style="font-size:12px; color:#cbd5e1; flex:1;">${escapeHtml(it.description)}</div>
                   ${it.category==='PET'&&owned?`<div>Lv.${petLevel(prog.petExp?.[it.id])} / 親密度 ${petAffinity(prog.petExp?.[it.id])}<button class="chip-btn" data-favorite-pet="${it.id}">${prog.favoritePets?.includes(it.id)?'お気に入り解除':'お気に入り'}</button></div>`:''}
                   <button class="rpg-btn ${equipped ? 'rpg-btn-secondary' : owned ? 'rpg-btn-sky' : ''}" data-buy-cosmetic="${it.id}" ${it.giftOnly&&!owned?'disabled':''} style="min-height:34px; font-size:12px;">
-                    ${equipped ? '✔ 装備中' : owned ? '装備する' : it.giftOnly?'管理者プレゼント専用':`🪙 ${it.priceCoins} で解放`}
+                    ${equipped ? '✔ 装備中' : owned ? '装備する' : it.giftOnly?'解放条件・プレゼント専用':`🪙 ${it.priceCoins} で解放`}
                   </button>
                 </div>
               `;

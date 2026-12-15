@@ -198,12 +198,12 @@ export class RomajiTypingFSM {
   private activeBuffer = '';
   private committedRomaji = '';
 
-  constructor(reading: string) {
+  constructor(reading: string,private canonicalOnly=false) {
     this.reset(reading);
   }
 
   public reset(reading: string): void {
-    this.tokens = tokenizeReading(reading);
+    this.tokens = tokenizeReading(reading);if(this.canonicalOnly)this.tokens=this.tokens.map(t=>({...t,options:t.options.slice(0,1)}));
     this.tokenIndex = 0;
     this.activeBuffer = '';
     this.committedRomaji = '';

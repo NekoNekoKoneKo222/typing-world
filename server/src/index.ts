@@ -6,7 +6,7 @@ import path from 'node:path';
 import { GameService } from './gameService.js';
 import { verifySessionToken } from './auth/cryptoAuth.js';
 const game=new GameService();
-const allowed=new Set('snapshot login logout registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
+const allowed=new Set('snapshot login logout registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet bulkGift createCosmetic markGiftsRead setSchoolMode createTypingEvent submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
 const volatile=new Set(['snapshot','login','roomInfo','createOnlineRoom','joinOnlineRoomByCode','addBotToRoom','leaveRoom','startRoom','finishRoom','updateRoomProgress']);
 const root=process.cwd();
 const production=process.env.NODE_ENV==='production';
@@ -47,6 +47,7 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
    if(method==='logout'){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,200,{result:null});return;}
    const token=String(req.headers.authorization||'').replace(/^Bearer /,'')||cookieToken(req);const identity=verifySessionToken(token);game.selectUser(auth?null:identity?.userId||null);
    if(!auth&&!game.getActiveUser()?.isActive){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,401,{error:'ログインが必要です。'});return;}
+   if(!auth&&game.isSchoolMode()&&game.getActiveUser()?.role==='PLAYER'&&['submitGameCenterSession','completeAdventureEncounter','completeLifeActivity','upgradeTownBuilding','submitPartyOrEventSession','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress'].includes(method))throw Error('授業モード中は学習機能をご利用ください。');
    if(!auth&&!volatile.has(method)&&!rate('write:'+identity?.userId,50,60000)){json(res,429,{error:'操作が多すぎます。'});return;}
    if(method==='submitTrainingSession'||method==='submitGameCenterSession'){const s=args[0];if(!s||!Number.isFinite(s.durationMs)||s.durationMs<1000||!Number.isInteger(s.correctKeystrokes)||!Number.isInteger(s.missKeystrokes)||!Number.isInteger(s.completedWords)||!Number.isInteger(s.maxCombo)||s.completedWords>s.correctKeystrokes||s.correctKeystrokes/s.durationMs>0.02||s.maxCombo>s.correctKeystrokes||((s.rewardMultiplier??1)>3))throw Error('スコアが不正です。');}
    if(method==='submitPartyOrEventSession'&&(!args[0]||args[0].cpm>1200||args[0].accuracy>100||args[0].score>50000))throw Error('スコアが不正です。');

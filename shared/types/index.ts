@@ -411,7 +411,9 @@ export interface CosmeticItem {
   unlockHint?: string;
 }
 
+export interface GiftNotice {id:string;itemId:string;from:string;at:string;read:boolean}
 export interface PlayerWorldProgress {
+  gifts?:GiftNotice[];
   petExp?:Record<string,number>;
   favoritePets?:string[];
   clearedAreas: WorldAreaId[];
