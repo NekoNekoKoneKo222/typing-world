@@ -180,6 +180,17 @@ export class WorldCanvasRenderer {
   private sceneCacheKey='';
   private sceneCacheTime=-1;
   private lastHitFx=0;
+  private effectsEnabled=true;
+  private skinColor='#38bdf8';
+  private equippedPet='slime_mint';
+  private developerEffect=false;
+  private tintedHeroes=new WeakMap<HTMLCanvasElement,BakedSprite>();
+  public setEffects(enabled:boolean):void {this.effectsEnabled=enabled;}
+  public setCosmetics(color:string,pet:string,title:string):void {if(this.skinColor!==color){this.skinColor=color;this.tintedHeroes=new WeakMap();}this.equippedPet=pet;this.developerEffect=title==='title_developer_auth'||title==='title_developer_noauth';}
+  private heroSkin(sprite:BakedSprite):BakedSprite {if(this.skinColor==='#38bdf8')return sprite;const old=this.tintedHeroes.get(sprite.canvas);if(old)return old;const c=document.createElement('canvas');c.width=sprite.width;c.height=sprite.height;const ctx=c.getContext('2d')!;ctx.drawImage(sprite.canvas,0,0);const im=ctx.getImageData(0,0,c.width,c.height);const rgb=this.skinColor.slice(1).match(/../g)?.map(x=>parseInt(x,16))??[56,189,248];for(let i=0;i<im.data.length;i+=4){const [r,g,b]=[im.data[i],im.data[i+1],im.data[i+2]];if(im.data[i+3]&&b>r*1.2&&b>g*1.04&&b>70){const shade=Math.max(.25,b/255);for(let j=0;j<3;j++)im.data[i+j]=Math.round(rgb[j]*shade);}}ctx.putImageData(im,0,0);const result={...sprite,canvas:c};this.tintedHeroes.set(sprite.canvas,result);return result;}
+  private drawDeveloperEffect(ctx:CanvasRenderingContext2D,x:number,y:number,scale:number):void {if(!this.developerEffect||!this.effectsEnabled||matchMedia('(prefers-reduced-motion: reduce)').matches)return;ctx.save();ctx.font='bold 7px monospace';ctx.textAlign='center';for(let i=0;i<10;i++){const side=i%2===0?-1:1;const t=(this.elapsed*.38+i*.173)%1;const px=Math.round(x+side*(13*scale+((i%3)*5))+Math.sin(t*6.28+i)*2);const py=Math.round(y-3-t*40*scale);ctx.globalAlpha=.65*Math.sin(t*Math.PI);ctx.lineWidth=2;ctx.strokeStyle='#08120c';const digit=i%3===0?'0':'1';ctx.strokeText(digit,px,py);ctx.fillStyle=i%4===0?'#143620':'#75b98b';ctx.fillText(digit,px,py);}ctx.restore();}
+  private drawHero(ctx:CanvasRenderingContext2D,sprite:BakedSprite,x:number,y:number,scale:1|2,flip:boolean):void {this.drawDeveloperEffect(ctx,x,y,scale);this.drawSprite(ctx,this.heroSkin(sprite),x,y,scale,flip);}
+  private drawCat(ctx:CanvasRenderingContext2D,x:number,y:number,nuko:boolean):void {x=Math.round(x);y=Math.round(y);ctx.fillStyle='#403c43';ctx.fillRect(x-6,y-8,12,7);ctx.fillRect(x-6,y-12,3,5);ctx.fillRect(x+3,y-12,3,5);ctx.fillStyle='#f2e9d8';ctx.fillRect(x-5,y-7,10,5);ctx.fillRect(x-5,y-10,2,3);ctx.fillRect(x+3,y-10,2,3);ctx.fillStyle=nuko?'#bd8856':'#96715d';ctx.fillRect(x-4,y-7,3,3);ctx.fillRect(x+2,y-7,3,2);ctx.fillStyle='#2d3038';ctx.fillRect(x-3,y-5,1,1);ctx.fillRect(x+2,y-5,1,1);ctx.fillRect(x,y-3,1,1);ctx.fillRect(x+6,y-5,3,1);ctx.fillRect(x+8,y-8,1,4);}
   private vignette: CanvasGradient|null=null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -261,7 +272,7 @@ export class WorldCanvasRenderer {
       if(document.hidden || this.paused){this.lastTs=ts;return;}
       const elapsed=ts-this.lastTs;
       // 30 FPS animation budget; keyboard handling and game timers are independent.
-      if(elapsed<31)return;
+      if(elapsed<(this.effectsEnabled?31:66))return;
       const dt=Math.min(0.1,Math.max(0.001,elapsed/1000));this.lastTs=ts;
       this.step(dt);this.render();
     };
@@ -283,7 +294,7 @@ export class WorldCanvasRenderer {
   }
 
   private addScreenShake(intensity: number, duration: number): void {
-    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;intensity=Math.min(2,intensity);duration=Math.min(.12,duration);
+    if(!this.effectsEnabled||matchMedia('(prefers-reduced-motion: reduce)').matches)return;intensity=Math.min(2,intensity);duration=Math.min(.12,duration);
     const currentRemaining =
       this.shakeTime > 0 ? this.shakeIntensity * (this.shakeTime / this.shakeDuration) : 0;
     if (intensity >= currentRemaining) {
@@ -322,6 +333,7 @@ export class WorldCanvasRenderer {
   }
 
   public triggerTypingHit(combo: number): void {
+    if(!this.effectsEnabled)return;
     const now=performance.now();if(combo%10!==0&&now-this.lastHitFx<80)return;this.lastHitFx=now;
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -787,7 +799,7 @@ export class WorldCanvasRenderer {
     const secondary = opts?.secondaryColor ?? '#fef08a';
 
     // Cap particle pool for smooth 60fps on mobile devices
-    count=Math.min(count,16);
+    count=Math.min(count,this.effectsEnabled?16:3);
     if (this.particles.length + count > 100) {
       this.particles.splice(0, this.particles.length + count - 100);
     }
@@ -995,6 +1007,7 @@ export class WorldCanvasRenderer {
     flipX: boolean,
     speed = 3.8,
   ): void {
+    if(this.equippedPet==='pet_nuko'||this.equippedPet==='pet_cat'){this.drawCat(ctx,x,baseY,this.equippedPet==='pet_nuko');return;}
     const hopCycle = (this.elapsed * speed) % Math.PI;
     const slimeHop = Math.round(Math.sin(hopCycle) * (scale === 2 ? 6 : 4));
     const slimeSprite =
@@ -1294,10 +1307,8 @@ export class WorldCanvasRenderer {
     }
 
     // Miss / hurt screen flash
-    if (this.missFlashTimer > 0) {
-      ctx.fillStyle = `rgba(239, 68, 68, ${(this.missFlashTimer / 0.28) * 0.26})`;
-      ctx.fillRect(0, 0, w, h);
-    }
+    // Incorrect input is indicated by a small, static edge rather than a full-screen flash.
+    if (this.missFlashTimer > 0 && this.effectsEnabled) {ctx.fillStyle='#81424a';ctx.fillRect(0,h-3,w,3);}
   }
 
   private renderTownEntities(bctx: CanvasRenderingContext2D, bw: number, bh: number): void {
@@ -1325,7 +1336,7 @@ export class WorldCanvasRenderer {
 
     bctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
     bctx.fillRect(heroX - 7, heroBaseY - 2, 14, 2);
-    this.drawSprite(bctx, heroSprite, heroX, heroBaseY, 1, facingLeft);
+    this.drawHero(bctx, heroSprite, heroX, heroBaseY, 1, facingLeft);
 
     const slimeDir = facingLeft ? 1 : -1;
     const slimeX = Math.round(heroX + slimeDir * 20);
@@ -1348,7 +1359,7 @@ export class WorldCanvasRenderer {
 
     bctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
     bctx.fillRect(heroX - 13, groundY - 3, 26, 3);
-    this.drawSprite(bctx, heroSprite, heroX, groundY, 2, false);
+    this.drawHero(bctx, heroSprite, heroX, groundY, 2, false);
 
     // Companion slime cheering behind hero at strict 1x scale (proportionate to 2x hero)
     const slimeX = Math.round(heroX - 28);
@@ -1432,7 +1443,7 @@ export class WorldCanvasRenderer {
 
     bctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
     bctx.fillRect(heroX - 13, groundY - 3, 26, 3);
-    this.drawSprite(bctx, heroSprite, heroX, groundY, 2, false);
+    this.drawHero(bctx, heroSprite, heroX, groundY, 2, false);
 
     // Companion slime behind hero
     this.drawCompanionSlime(bctx, heroX - 28, groundY, 1, false, 4.5);
@@ -1485,7 +1496,7 @@ export class WorldCanvasRenderer {
 
     bctx.fillStyle = 'rgba(15, 23, 42, 0.4)';
     bctx.fillRect(heroX - 12, heroY - 3, 24, 3);
-    this.drawSprite(bctx, heroSprite, heroX, heroY, 2, false);
+    this.drawHero(bctx, heroSprite, heroX, heroY, 2, false);
 
     const wallX = Math.round(bw * 0.22);
     const rightX = bw - 18;
@@ -1532,7 +1543,7 @@ export class WorldCanvasRenderer {
 
     bctx.fillStyle = 'rgba(15, 23, 42, 0.4)';
     bctx.fillRect(heroX - 13, groundY - 3, 26, 3);
-    this.drawSprite(bctx, heroSprite, heroX, groundY, 2, false);
+    this.drawHero(bctx, heroSprite, heroX, groundY, 2, false);
 
     this.drawCompanionSlime(bctx, Math.round(bw * 0.78), groundY, 2, true, 3.6);
   }

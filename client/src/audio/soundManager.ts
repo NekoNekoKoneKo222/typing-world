@@ -162,7 +162,7 @@ class SoundManager {
   public unlock(): void {
     if (this.unlocked) return;
     this.unlocked = true;
-    this.ensureInit();
+    this.ensureInit();Howler.mute(this.muted);
     if (Howler.ctx && Howler.ctx.state === 'suspended') {
       Howler.ctx.resume().catch(() => {});
     }
@@ -354,6 +354,7 @@ class SoundManager {
     return this.muted;
   }
 
+  public setMuted(value:boolean):void {if(this.muted!==value)this.toggleMute();}
   public toggleMute(): boolean {
     this.muted = !this.muted;
     Howler.mute(this.muted);

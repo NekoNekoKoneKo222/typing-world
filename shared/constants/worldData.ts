@@ -309,8 +309,8 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
   {"id":"title_keyboard","category":"TITLE","nameJa":"キーボードの友","description":"毎日の練習を応援する称号","priceCoins":100,"glyph":"KEY","accentColor":"#86c8bf"},
   {"id":"title_focus","category":"TITLE","nameJa":"集中の達人","description":"静かに練習を続ける人へ","priceCoins":160,"glyph":"FOCUS","accentColor":"#92a9d6"},
   {"id":"title_explorer","category":"TITLE","nameJa":"世界の言葉探検家","description":"さまざまな言葉に出会う旅人","priceCoins":220,"glyph":"WORLD","accentColor":"#a3c29d"},
-  {"id":"title_developer_noauth","category":"TITLE","nameJa":"権限なし開発者","description":"管理者から贈られる専用称号。システム権限とは無関係","priceCoins":0,"glyph":"DEV","accentColor":"#a7b6c9","giftOnly":true},
-  {"id":"title_developer_auth","category":"TITLE","nameJa":"権限あり開発者","description":"管理者から贈られる専用称号。称号自体は権限を変更しない","priceCoins":0,"glyph":"DEV","accentColor":"#e0c58c","giftOnly":true},
+  {"id":"title_developer_noauth","category":"TITLE","nameJa":"権限なし開発者","description":"管理者から贈られる専用称号。装備中は緑と黒の0・1エフェクト。権限とは無関係","priceCoins":0,"glyph":"DEV","accentColor":"#a7b6c9","giftOnly":true},
+  {"id":"title_developer_auth","category":"TITLE","nameJa":"権限あり開発者","description":"管理者から贈られる専用称号。装備中は緑と黒の0・1エフェクト。権限は変更しない","priceCoins":0,"glyph":"DEV","accentColor":"#e0c58c","giftOnly":true},
   // SKINS (cosmetic only - zero stat advantage!)
   { id: 'student_blue', category: 'SKIN', nameJa: '見習いブルーマント', description: 'はじまりの街の定番スタイル', priceCoins: 0, glyph: '🧥', accentColor: '#38bdf8' },
   { id: 'knight_gold', category: 'SKIN', nameJa: '黄金のタイピング騎士', description: '輝く金色のマントと兜', priceCoins: 180, glyph: '🛡', accentColor: '#fde047' },

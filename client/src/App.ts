@@ -33,7 +33,8 @@ type AppView =
   | 'online'
   | 'world'
   | 'party'
-  | 'admin';
+  | 'admin'
+  | 'settings';
 
 export class TypingWorldApp {
   private overlay: HTMLElement;
@@ -61,6 +62,12 @@ export class TypingWorldApp {
   private savingTraining=false;
   private trainingError='';
   private focusMode=false;
+  private preferences={effects:'normal',textSize:'normal',muted:false};
+  private applyPreferences():void {document.body.classList.toggle('large-typing-text',this.preferences.textSize==='large');this.canvasRenderer.setEffects(this.preferences.effects==='normal');soundManager.setMuted(this.preferences.muted);}
+  private loadPreferences():void {try{const raw=JSON.parse(localStorage.getItem('tw-preferences')||'{}');this.preferences={effects:raw.effects==='low'?'low':'normal',textSize:raw.textSize==='large'?'large':'normal',muted:raw.muted===true};}catch{}this.applyPreferences();}
+  private storePreferences():void {try{localStorage.setItem('tw-preferences',JSON.stringify(this.preferences));}catch{}this.applyPreferences();}
+  private syncCosmetics():void {const p=this.lobbyData?.profile;const equipped=this.lobbyData?.worldProgress.equipped;if(!p||!equipped){this.canvasRenderer.setCosmetics('#38bdf8','slime_mint','');return;}const skin=COSMETIC_CATALOG.find(c=>c.id===equipped.skin);this.canvasRenderer.setCosmetics(skin?.accentColor??'#38bdf8',equipped.pet,equipped.title);}
+  private renderSettings():void {this.overlay.innerHTML=`<div class="lobby-shell"><section class="rpg-panel interactive" style="padding:20px;max-width:600px;width:100%;margin:auto"><h2>設定</h2><div class="tw-settings"><label>演出 <select id="pref-effects" class="form-input"><option value="normal" ${this.preferences.effects==='normal'?'selected':''}>通常（強い点滅なし）</option><option value="low" ${this.preferences.effects==='low'?'selected':''}>軽量・動き控えめ</option></select></label><label>文字サイズ <select id="pref-text" class="form-input"><option value="normal" ${this.preferences.textSize==='normal'?'selected':''}>標準</option><option value="large" ${this.preferences.textSize==='large'?'selected':''}>大きめ</option></select></label><label><input id="pref-mute" type="checkbox" ${this.preferences.muted?'checked':''}> 音声をミュート</label></div><p style="font-size:12px;color:#aebed0;margin:12px 0">設定はこの端末に保存します。長時間の練習では適度に休憩しましょう。</p><button class="rpg-btn" id="pref-back">ロビーに戻る</button></section></div>`;const update=()=>{this.preferences.effects=this.overlay.querySelector<HTMLSelectElement>('#pref-effects')!.value;this.preferences.textSize=this.overlay.querySelector<HTMLSelectElement>('#pref-text')!.value;this.preferences.muted=this.overlay.querySelector<HTMLInputElement>('#pref-mute')!.checked;this.storePreferences();};this.overlay.querySelectorAll('#pref-effects,#pref-text,#pref-mute').forEach(el=>el.addEventListener('change',update));this.overlay.querySelector('#pref-back')?.addEventListener('click',()=>void this.enterLobby());}
   private trainingResult: VerifiedTypingResult | null = null;
   private questions: TypingQuestion[] = [];
   private qIndex = 0;
@@ -79,10 +86,11 @@ export class TypingWorldApp {
     this.overlay = overlay;
     this.canvasRenderer = new WorldCanvasRenderer(canvas);
     this.canvasRenderer.start();
+    this.loadPreferences();
 
     const refreshProfile = async () => {
       this.lobbyData = await apiClient.getLobbyBootstrap();
-      this.syncWindowGameState();
+      this.syncCosmetics();this.syncWindowGameState();
     };
 
     this.gameCenter = new GameCenterController(overlay, this.canvasRenderer, {
@@ -451,7 +459,8 @@ export class TypingWorldApp {
 
   // ==================== RENDERING ====================
   private render(): void {
-    if (this.view === 'auth') {
+    if (this.view === 'settings') {this.renderSettings();}
+    else if (this.view === 'auth') {
       this.renderAuthScreen();
     } else if (this.view === 'lobby') {
       this.renderLobbyScreen();
@@ -632,6 +641,7 @@ export class TypingWorldApp {
     const canAdmin = hasRolePermission(p.role, 'TEACHER');
     const iconItem = COSMETIC_CATALOG.find((c) => c.id === p.iconId);
     const petItem = COSMETIC_CATALOG.find((c) => c.id === p.petId);
+    const skinItem=COSMETIC_CATALOG.find(c=>c.id===p.avatarSkin);this.syncCosmetics();
 
     this.overlay.innerHTML = `
       <div class="lobby-shell">
@@ -647,7 +657,7 @@ export class TypingWorldApp {
             <div class="hud-stat-pill">
               <span>${iconItem?.glyph ?? '🧙'} ${escapeHtml(p.displayName)}</span>
               <span style="font-size:11px; color:#fde047;">[${escapeHtml(p.title)}]</span>
-              <span style="font-size:11px; color:#94a3b8;">${petItem?.glyph ?? '🟢'}</span>
+              <span style="font-size:11px; color:#94a3b8;">${petItem?.glyph ?? '🟢'} ${escapeHtml(petItem?.nameJa??'')}</span><span style="font-size:11px;color:${skinItem?.accentColor??'#38bdf8'}">${escapeHtml(skinItem?.nameJa??'')}</span>
             </div>
             <div class="hud-stat-pill">
               <span style="color:#fde047;">Lv.${p.level}</span>
@@ -666,6 +676,7 @@ export class TypingWorldApp {
                 ? `<button class="rpg-btn rpg-btn-sky" id="btn-open-admin" style="padding:6px 10px; min-height:34px; font-size:12px;">🏫 /admin</button>`
                 : ''
             }
+            <button class="rpg-btn rpg-btn-secondary" id="btn-settings" style="min-height:34px;font-size:12px">設定</button>
             <button class="rpg-btn rpg-btn-secondary" id="btn-mute" style="padding:6px 10px; min-height:34px; font-size:12px;">
               ${soundManager.isMuted() ? '🔇 OFF' : '🔊 ON'}
             </button>
@@ -729,15 +740,16 @@ export class TypingWorldApp {
       </div>
     `;
 
+    this.overlay.querySelector('#btn-settings')?.addEventListener('click',()=>{this.disposeSubControllers();this.view='settings';this.render();});
     this.overlay.querySelector('#btn-mute')?.addEventListener('click', () => {
-      soundManager.toggleMute();
+      this.preferences.muted=soundManager.toggleMute();this.storePreferences();
       this.render();
     });
     this.overlay.querySelector('#btn-logout')?.addEventListener('click', async () => {
       soundManager.playSfx('btn_click');
       try { await apiClient.logout(); } catch { window.alert('ログアウトできませんでした。通信を確認して再試行してください。'); return; }
       this.disposeSubControllers();
-      this.lobbyData = null;
+      this.lobbyData = null;this.syncCosmetics();
       this.view = 'auth';
       this.canvasRenderer.setTownHeroY(0.90);
       this.syncWindowGameState();
@@ -919,7 +931,7 @@ export class TypingWorldApp {
       void this.enterLobby();
     });
     this.overlay.querySelector('#btn-mute-dojo')?.addEventListener('click', () => {
-      soundManager.toggleMute();
+      this.preferences.muted=soundManager.toggleMute();this.storePreferences();
       this.render();
     });
     this.overlay.querySelector('#btn-retry-run')?.addEventListener('click', () => {
