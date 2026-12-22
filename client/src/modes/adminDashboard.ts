@@ -307,14 +307,20 @@ export class AdminDashboardController {
         <div class="rpg-panel interactive" style="padding:14px; display:flex; flex-direction:column; gap:14px;">
           <div>
             <h3 style="font-size:15px; color:#fde047; margin-bottom:8px;">🛠 メンテナンスモード制御</h3>
+            <p style="font-size:12px">開始すると全プレイヤーのゲームが停止し、対戦ルームは閉鎖されます。</p>
             <form id="adm-maint-form" style="display:flex; flex-direction:column; gap:8px;">
               <input class="form-input" id="adm-maint-msg" value="${escapeHtml(maint.message)}" />
               <button type="submit" class="rpg-btn ${maint.enabled ? 'rpg-btn-emerald' : 'rpg-btn-danger'}">
-                ${maint.enabled ? '🟢 メンテナンス解除する' : '🔴 メンテナンス告知を有効化'}
+                ${maint.enabled ? '🟢 メンテナンス解除する' : '🔴 メンテナンスを開始（全プレイ停止）'}
               </button>
             </form>
           </div>
 
+          ${hasRolePermission(apiClient.getActiveUser()?.role??'PLAYER','ADMIN')?`<div>
+            <h3 style="font-size:15px;color:#fde047;margin-bottom:8px">全プレイヤーの再読み込み</h3>
+            <p style="font-size:12px">ログイン中の全端末を再読み込みします。進行中のゲーム・未保存の成績は中断され、ルームは閉鎖されます。</p>
+            <button class="rpg-btn rpg-btn-danger" id="adm-global-reload">全員を強制再読み込み</button>
+          </div>`:''}
           <div>
             <h3 style="font-size:15px; color:#fde047; margin-bottom:8px;">🎪 開催中シーズンイベント切替（PHASE 6）</h3>
             <div style="display:flex; flex-direction:column; gap:6px;">
@@ -501,13 +507,21 @@ export class AdminDashboardController {
       });
     });
 
+    this.overlay.querySelector('#adm-global-reload')?.addEventListener('click',async(e)=>{
+      if(!window.confirm('全プレイヤーのページを再読み込みします。未保存のプレイは中断されます。実行しますか？'))return;
+      const button=e.currentTarget as HTMLButtonElement;button.disabled=true;
+      try{await apiClient.requestGlobalReload();window.location.reload();}
+      catch(err){this.errorMsg=err instanceof Error?err.message:'再読み込み要求に失敗しました。';this.render();}
+      finally{button.disabled=false;}
+    });
+
     this.overlay.querySelector('#adm-maint-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       soundManager.playSfx('btn_click');
       const cur = apiClient.getMaintenanceState();
       const msg = this.overlay.querySelector<HTMLInputElement>('#adm-maint-msg')?.value || cur.message;
       const next = await apiClient.setMaintenance(!cur.enabled, msg);
-      this.message = next.enabled ? 'メンテナンス告知を有効化しました。' : 'メンテナンス告知を解除しました。';
+      this.message = next.enabled ? 'メンテナンスを開始（全プレイ停止）しました。' : 'メンテナンスを解除しました。';
       this.render();
     });
 

@@ -415,7 +415,7 @@ export class PartyEventsController {
           <div class="romaji-box" id="pt-romaji">
             <span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''}<span class="romaji-todo">${escapeHtml(rest)}</span>
           </div>
-          <div class="romaji-hint">キーボードで入力！（ESCで中断）</div>
+          <div class="romaji-hint">英数モード（半角英字）で入力！（ESCで中断）</div>
           <input id="party-mobile-input" class="sr-only-input" type="text" autocomplete="off" />
         </div>
       </div>

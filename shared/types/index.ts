@@ -469,3 +469,7 @@ export interface MaintenanceState {
   enabled: boolean;
   message: string;
 }
+
+export interface ServerControlState extends MaintenanceState {
+  reloadRevision: string;
+}

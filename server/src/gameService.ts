@@ -167,6 +167,7 @@ export class GameService {
   private worldProgressByUser = new Map<string, PlayerWorldProgress>();
   private activeEventId: SeasonalEventId = 'WORLD_OPENING';
   private tournamentStandings: TournamentClassStanding[] = [];
+  private reloadRevision = "initial";
   private maintenance: MaintenanceState = {
     enabled: false,
     message: '定期メンテナンスのお知らせ：現在正常に稼働中です。',
@@ -182,7 +183,7 @@ export class GameService {
   public dump(): any {
     return { users: [...this.users], classes: [...this.classes], announcements: this.announcements,
       questions: this.questions, learningCatalogVersion: this.learningCatalogVersion, customCosmetics:this.customCosmetics,giftHistory:this.giftHistory,schoolMode:this.schoolMode,customEvent:this.customEvent, friends: [...this.friendsByUser], progress: [...this.worldProgressByUser],
-      event: this.activeEventId, standings: this.tournamentStandings, maintenance: this.maintenance };
+      event: this.activeEventId, standings: this.tournamentStandings, maintenance: this.maintenance, reloadRevision:this.reloadRevision };
   }
   public restore(data: any): void {
     this.customCosmetics=data.customCosmetics??[];this.giftHistory=data.giftHistory??[];this.schoolMode=data.schoolMode===true;this.customEvent=data.customEvent??null;
@@ -196,7 +197,7 @@ export class GameService {
       this.learningCatalogVersion = 2;
     }
     this.friendsByUser = new Map(data.friends); this.worldProgressByUser = new Map(data.progress);
-    this.activeEventId = data.event; this.tournamentStandings = data.standings; this.maintenance = data.maintenance;
+    this.activeEventId = data.event; this.tournamentStandings = data.standings; this.maintenance = data.maintenance;this.reloadRevision=typeof data.reloadRevision==="string"?data.reloadRevision:"initial";
   }
   public bootstrapOwner(password: string): void {
     if (this.users.size) return;
@@ -211,7 +212,7 @@ export class GameService {
     this.touch(u.userId);
     const classes = hasRolePermission(u.role, 'TEACHER') ? this.listClasses() : [];
     return { user: { userId: u.userId, profile: u.profile, stats: u.stats, role: u.role },
-      progress: this.getWorldProgress(), cosmetics:this.catalog(), schoolMode:this.schoolMode,customEvent:this.customEvent?{name:this.customEvent.name,targetCpm:this.customEvent.targetCpm,endsAt:this.customEvent.endsAt,results:Object.values(this.customEvent.results).sort((a,b)=>b.cpm-a.cpm).slice(0,50)}:null,giftHistory:hasRolePermission(u.role,'ADMIN')?this.giftHistory:[], questions: this.questions.filter(isJapaneseQuestion), event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance,
+      progress: this.getWorldProgress(), cosmetics:this.catalog(), schoolMode:this.schoolMode,customEvent:this.customEvent?{name:this.customEvent.name,targetCpm:this.customEvent.targetCpm,endsAt:this.customEvent.endsAt,results:Object.values(this.customEvent.results).sort((a,b)=>b.cpm-a.cpm).slice(0,50)}:null,giftHistory:hasRolePermission(u.role,'ADMIN')?this.giftHistory:[], questions: this.questions.filter(isJapaneseQuestion), event: this.getActiveEvent(), banner: this.getEventBanner(), maintenance: this.maintenance, reloadRevision:this.reloadRevision,
       announcements: this.announcements, rankings: Object.fromEntries(['GLOBAL','CLASS'].flatMap(scope => ['CPM','ACCURACY','LEVEL','SCORE'].map(sort => [scope+':'+sort,this.getRankings(scope as RankingScope,sort as RankingSortBy)]))),
       rooms: this.listPublicRooms(), friends: this.getFriends(), standings: this.getTournamentStandings(), classes,
       members: Object.fromEntries(classes.map(c=>[c.id,this.getClassMembers(c.id)])),
@@ -246,6 +247,31 @@ export class GameService {
 
   public getMaintenanceState(): MaintenanceState {
     return { ...this.maintenance };
+  }
+
+  public getServerControlState(): MaintenanceState & {reloadRevision:string} {
+    return {...this.getMaintenanceState(),reloadRevision:this.reloadRevision};
+  }
+
+  public requestGlobalReload(): string {
+    this.requireRole('ADMIN');
+    this.reloadRevision=randomUUID();
+    this.rooms.clear();
+    return this.reloadRevision;
+  }
+
+  public changeDisplayName(rawDisplayName:string): UserProfile {
+    const u=this.requireRole('PLAYER');
+    const check=validateDisplayName(rawDisplayName);
+    if(!check.valid)throw new Error(check.error||'表示名が正しくありません。');
+    u.profile.displayName=check.sanitized;
+    for(const room of this.rooms.values()){
+      for(const participant of room.participants){
+        if(participant.id===u.userId)participant.displayName=check.sanitized;
+      }
+    }
+    if(this.customEvent?.results[u.userId])this.customEvent.results[u.userId].name=check.sanitized;
+    return {...u.profile};
   }
 
   public async registerWithClass(
@@ -1170,6 +1196,8 @@ export class GameService {
 
   public setMaintenance(enabled: boolean, message: string): MaintenanceState {
     this.requireRole('ADMIN');
+    if(typeof enabled!=='boolean'||typeof message!=='string') throw new Error('設定が不正です。');
+    if(enabled) this.rooms.clear();
     this.maintenance = {
       enabled,
       message: message.trim().slice(0, 160) || '現在メンテナンスモードです。',

@@ -1,4 +1,4 @@
-import { bindTypingInput, validTypingKey, validTypingChar } from './services/typingInput.js';
+import { bindTypingInput, validTypingKey, validTypingChar, setTypingBlocked } from './services/typingInput.js';
 import { petLevel, petAffinity } from '../../shared/constants/evolution.js';
 import type { TypingSessionSubmission } from '../../shared/types/index.js';
 import { CATEGORY_LABELS, EXAM_LEVELS, EXAM_SECONDS, examLabel, examRank } from '../../shared/constants/academy.js';
@@ -11,6 +11,7 @@ import { COSMETIC_CATALOG } from '../../shared/constants/worldData.js';
 import { RomajiTypingFSM } from '../../shared/typing/romajiEngine.js';
 import type {
   GameCenterMode,
+  MaintenanceState,
   RegisterWithClassResponse,
   TrainingSubMode,
   TypingQuestion,
@@ -37,7 +38,8 @@ type AppView =
   | 'world'
   | 'party'
   | 'admin'
-  | 'settings';
+  | 'settings'
+  | 'maintenance';
 
 export class TypingWorldApp {
   private overlay: HTMLElement;
@@ -52,6 +54,71 @@ export class TypingWorldApp {
   private authTab: 'register' | 'login' = 'register';
   private authError = '';
   private newlyRegistered: RegisterWithClassResponse | null = null;
+
+  private maintenance: MaintenanceState = {enabled:false,message:''};
+  private reloadRevision:string|null=null;
+  private maintenanceVerified=false;
+  private maintenanceChecking=false;
+  private maintenanceGate: HTMLDivElement|null=null;
+
+  private maintenanceBlocked():boolean {return !this.maintenanceVerified||this.maintenance.enabled;}
+  private mayManageMaintenance():boolean {
+    const u=apiClient.getActiveUser();
+    return !!u&&hasRolePermission(u.role,'ADMIN');
+  }
+  private removeMaintenanceGate():void {
+    this.maintenanceGate?.remove();this.maintenanceGate=null;this.overlay.inert=false;
+  }
+  private showMaintenanceGate():void {
+    if(this.view==='auth'||!apiClient.getActiveUser())return;
+    setTypingBlocked(true);
+    if(this.view==='admin'&&this.mayManageMaintenance()){this.removeMaintenanceGate();return;}
+    if(this.view!=='maintenance'){
+      this.disposeSubControllers();
+      this.view='maintenance';
+      this.syncWindowGameState();
+    }
+    this.overlay.inert=true;
+    if(!this.maintenanceGate){
+      const gate=document.createElement('div');
+      gate.className='tw-maintenance-gate';gate.setAttribute('role','dialog');gate.setAttribute('aria-modal','true');
+      gate.innerHTML=`<section class="rpg-panel interactive tw-maintenance-panel"><h1>メンテナンス中</h1><p id="tw-maintenance-message" aria-live="polite"></p><button class="rpg-btn" id="tw-maintenance-retry">状態を再確認</button><button class="rpg-btn rpg-btn-secondary" id="tw-maintenance-admin">管理画面</button><button class="rpg-btn rpg-btn-secondary" id="tw-maintenance-logout">ログアウト</button></section>`;
+      document.body.append(gate);this.maintenanceGate=gate;
+      gate.querySelector('#tw-maintenance-retry')?.addEventListener('click',()=>void this.pollMaintenance());
+      gate.querySelector('#tw-maintenance-admin')?.addEventListener('click',()=>this.openAdminDashboard());
+      gate.querySelector('#tw-maintenance-logout')?.addEventListener('click',async()=>{
+        try{await apiClient.logout();}catch{alert('ログアウトできませんでした。通信を確認してください。');return;}
+        this.removeMaintenanceGate();this.maintenanceVerified=false;this.reloadRevision=null;setTypingBlocked(false);this.lobbyData=null;this.view='auth';this.render();
+      });
+    }
+    const gate=this.maintenanceGate;
+    gate.querySelector('h1')!.textContent=this.maintenanceVerified?'メンテナンス中':'サーバー状態を確認中';
+    gate.querySelector('#tw-maintenance-message')!.textContent=this.maintenanceVerified?(this.maintenance.message||'現在プレイできません。解除までお待ちください。'):'接続状態を確認できるまでプレイを停止しています。自動的に再確認します。';
+    gate.querySelector<HTMLButtonElement>('#tw-maintenance-admin')!.hidden=!this.mayManageMaintenance();
+  }
+  private async pollMaintenance():Promise<void>{
+    if(this.maintenanceChecking||!apiClient.getActiveUser()||this.view==='auth')return;
+    this.maintenanceChecking=true;
+    try{
+      const state=await apiClient.fetchMaintenance();
+      if(this.reloadRevision!==null&&state.reloadRevision!==this.reloadRevision&&apiClient.getActiveUser()&&(this.view as AppView)!=='auth'){
+        this.reloadRevision=state.reloadRevision;
+        this.maintenanceVerified=false;setTypingBlocked(true);this.disposeSubControllers();
+        window.location.reload();return;
+      }
+      this.reloadRevision=state.reloadRevision;
+      this.maintenance=state;this.maintenanceVerified=true;
+    }
+    catch{this.maintenanceVerified=false;}
+    finally{this.maintenanceChecking=false;}
+    if(!apiClient.getActiveUser()||(this.view as AppView)==='auth')return;
+    setTypingBlocked(this.maintenanceBlocked());
+    if(this.maintenanceBlocked())this.showMaintenanceGate();
+    else {
+      this.removeMaintenanceGate();
+      if(this.view==='maintenance')void this.enterLobby().catch(()=>{this.maintenanceVerified=false;this.showMaintenanceGate();});
+    }
+  }
 
   private lobbyData: LobbyBootstrapData | null = null;
 
@@ -84,7 +151,22 @@ export class TypingWorldApp {
   private loadPreferences():void {try{const raw=JSON.parse(localStorage.getItem('tw-preferences')||'{}');this.preferences={effects:raw.effects==='low'?'low':'normal',textSize:raw.textSize==='large'?'large':'normal',muted:true,bgm:0,sfx:0,theme:raw.theme==='light'?'light':'dark',font:raw.font==='sans'?'sans':'mono',romaji:raw.romaji==='canonical'?'canonical':'flex'};}catch{}this.applyPreferences();}
   private storePreferences():void {try{localStorage.setItem('tw-preferences',JSON.stringify(this.preferences));}catch{}this.applyPreferences();}
   private syncCosmetics():void {const p=this.lobbyData?.profile;const equipped=this.lobbyData?.worldProgress.equipped;if(!p||!equipped){this.canvasRenderer.setCosmetics('#38bdf8','slime_mint','');return;}const skin=apiClient.getCosmetics().find(c=>c.id===equipped.skin);this.canvasRenderer.setCosmetics(skin?.accentColor??'#38bdf8',equipped.pet,equipped.title);}
-  private renderSettings():void {this.overlay.innerHTML=`<div class="lobby-shell"><section class="rpg-panel interactive" style="padding:20px;max-width:600px;width:100%;margin:auto"><h2>設定</h2><div class="tw-settings"><label>演出 <select id="pref-effects" class="form-input"><option value="normal" ${this.preferences.effects==='normal'?'selected':''}>通常（強い点滅なし）</option><option value="low" ${this.preferences.effects==='low'?'selected':''}>軽量・動き控えめ</option></select></label><label>文字サイズ <select id="pref-text" class="form-input"><option value="normal" ${this.preferences.textSize==='normal'?'selected':''}>標準</option><option value="large" ${this.preferences.textSize==='large'?'selected':''}>大きめ</option></select></label><label>BGM <input id="pref-bgm" type="range" min="0" max="100" value="${this.preferences.bgm}"></label><label>効果音 <input id="pref-sfx" type="range" min="0" max="100" value="${this.preferences.sfx}"></label><label>配色 <select id="pref-theme" class="form-input"><option value="dark" ${this.preferences.theme==='dark'?'selected':''}>ダーク</option><option value="light" ${this.preferences.theme==='light'?'selected':''}>ライト</option></select></label><label>文字フォント <select id="pref-font" class="form-input"><option value="mono" ${this.preferences.font==='mono'?'selected':''}>等幅</option><option value="sans" ${this.preferences.font==='sans'?'selected':''}>ゴシック</option></select></label><label>ローマ字 <select id="pref-romaji" class="form-input"><option value="flex" ${this.preferences.romaji==='flex'?'selected':''}>柔軟入力</option><option value="canonical" ${this.preferences.romaji==='canonical'?'selected':''}>表示どおり（道場のみ）</option></select></label><label><input id="pref-mute" type="checkbox" ${this.preferences.muted?'checked':''}> 音声をミュート</label></div><p style="font-size:12px;color:#aebed0;margin:12px 0">設定はこの端末に保存します。長時間の練習では適度に休憩しましょう。</p><button class="rpg-btn" id="pref-back">ロビーに戻る</button></section></div>`;const update=()=>{this.preferences.effects=this.overlay.querySelector<HTMLSelectElement>('#pref-effects')!.value;this.preferences.textSize=this.overlay.querySelector<HTMLSelectElement>('#pref-text')!.value;this.preferences.muted=this.overlay.querySelector<HTMLInputElement>('#pref-mute')!.checked;this.preferences.bgm=Number(this.overlay.querySelector<HTMLInputElement>('#pref-bgm')!.value);this.preferences.sfx=Number(this.overlay.querySelector<HTMLInputElement>('#pref-sfx')!.value);this.preferences.theme=this.overlay.querySelector<HTMLSelectElement>('#pref-theme')!.value;this.preferences.font=this.overlay.querySelector<HTMLSelectElement>('#pref-font')!.value;this.preferences.romaji=this.overlay.querySelector<HTMLSelectElement>('#pref-romaji')!.value;this.storePreferences();};this.overlay.querySelectorAll('#pref-effects,#pref-text,#pref-mute,#pref-bgm,#pref-sfx,#pref-theme,#pref-font,#pref-romaji').forEach(el=>el.addEventListener('change',update));this.overlay.querySelector('#pref-back')?.addEventListener('click',()=>void this.enterLobby());}
+  private renderSettings():void {this.overlay.innerHTML=`<div class="lobby-shell"><section class="rpg-panel interactive" style="padding:20px;max-width:600px;width:100%;margin:auto"><h2>設定</h2><form id="pref-name-form" class="tw-settings" style="margin:12px 0"><label>表示名（2〜16文字）<input class="form-input" id="pref-name" required minlength="2" maxlength="16" value="${escapeHtml(apiClient.getActiveUser()?.profile.displayName??'')}"></label><button class="rpg-btn" type="submit">表示名を変更</button><p id="pref-name-status" role="status"></p></form><div class="tw-settings"><label>演出 <select id="pref-effects" class="form-input"><option value="normal" ${this.preferences.effects==='normal'?'selected':''}>通常（強い点滅なし）</option><option value="low" ${this.preferences.effects==='low'?'selected':''}>軽量・動き控えめ</option></select></label><label>文字サイズ <select id="pref-text" class="form-input"><option value="normal" ${this.preferences.textSize==='normal'?'selected':''}>標準</option><option value="large" ${this.preferences.textSize==='large'?'selected':''}>大きめ</option></select></label><label>配色 <select id="pref-theme" class="form-input"><option value="dark" ${this.preferences.theme==='dark'?'selected':''}>ダーク</option><option value="light" ${this.preferences.theme==='light'?'selected':''}>ライト</option></select></label><label>文字フォント <select id="pref-font" class="form-input"><option value="mono" ${this.preferences.font==='mono'?'selected':''}>等幅</option><option value="sans" ${this.preferences.font==='sans'?'selected':''}>ゴシック</option></select></label><label>ローマ字 <select id="pref-romaji" class="form-input"><option value="flex" ${this.preferences.romaji==='flex'?'selected':''}>柔軟入力</option><option value="canonical" ${this.preferences.romaji==='canonical'?'selected':''}>表示どおり（道場のみ）</option></select></label></div><p style="font-size:12px;color:#aebed0;margin:12px 0">設定はこの端末に保存します。長時間の練習では適度に休憩しましょう。</p><button class="rpg-btn" id="pref-back">ロビーに戻る</button></section></div>`;const update=()=>{this.preferences.effects=this.overlay.querySelector<HTMLSelectElement>('#pref-effects')!.value;this.preferences.textSize=this.overlay.querySelector<HTMLSelectElement>('#pref-text')!.value;this.preferences.theme=this.overlay.querySelector<HTMLSelectElement>('#pref-theme')!.value;this.preferences.font=this.overlay.querySelector<HTMLSelectElement>('#pref-font')!.value;this.preferences.romaji=this.overlay.querySelector<HTMLSelectElement>('#pref-romaji')!.value;this.storePreferences();};this.overlay.querySelectorAll('#pref-effects,#pref-text,#pref-theme,#pref-font,#pref-romaji').forEach(el=>el.addEventListener('change',update));this.overlay.querySelector('#pref-back')?.addEventListener('click',()=>void this.enterLobby());
+    const form=this.overlay.querySelector<HTMLFormElement>('#pref-name-form');
+    form?.addEventListener('submit',async e=>{
+      e.preventDefault();if(this.maintenanceBlocked())return;
+      const field=form.querySelector<HTMLInputElement>('#pref-name')!;
+      const status=form.querySelector<HTMLElement>('#pref-name-status')!;
+      const button=form.querySelector<HTMLButtonElement>('button')!;
+      button.disabled=true;
+      try{
+        const profile=await apiClient.changeDisplayName(field.value);
+        if(this.lobbyData)this.lobbyData.profile=profile;
+        field.value=profile.displayName;status.textContent='表示名を変更しました。';this.syncWindowGameState();
+      }catch(err){status.textContent=err instanceof Error?err.message:'変更できませんでした。';}
+      finally{button.disabled=false;}
+    });
+  }
   private trainingResult: VerifiedTypingResult | null = null;
   private questions: TypingQuestion[] = [];
   private qIndex = 0;
@@ -180,6 +262,10 @@ export class TypingWorldApp {
       try { await this.enterLobby(); } catch { this.view='auth'; }
     }
     this.render();
+    window.setInterval(()=>void this.pollMaintenance(),2000);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void this.pollMaintenance();});
+    window.addEventListener('focus',()=>void this.pollMaintenance());
+    window.addEventListener('tw-maintenance',()=>{this.maintenanceVerified=false;this.showMaintenanceGate();void this.pollMaintenance();});
     window.setInterval(()=>{if(this.view==='lobby' && !document.hidden)void apiClient.getLobbyBootstrap().then(data=>{if(this.view==='lobby'){this.lobbyData=data;this.render();}}).catch(()=>{});},20000);
   }
 
@@ -224,7 +310,7 @@ export class TypingWorldApp {
   private syncWindowGameState(): void {
     if (!window.game) return;
     const prof = this.lobbyData?.profile;
-    window.game.state.screen = this.view === 'auth' ? 'title' : 'playing';
+    window.game.state.screen = this.view === 'auth' || this.view === 'maintenance' ? 'title' : 'playing';
     window.game.state.view = this.view;
     window.game.state.score = this.trainingResult?.cpm ?? this.correctKeys * 10;
     window.game.state.player = {
@@ -245,7 +331,11 @@ export class TypingWorldApp {
   private async enterLobby(): Promise<void> {
     this.disposeSubControllers();
     this.lobbyData = await apiClient.getLobbyBootstrap();
+    this.reloadRevision??=apiClient.getReloadRevision();
     this.view = 'lobby';
+    if(!this.maintenanceVerified&&this.lobbyData.maintenance.enabled){this.maintenance=this.lobbyData.maintenance;this.maintenanceVerified=true;}
+    if(this.maintenanceBlocked())this.showMaintenanceGate();
+    void this.pollMaintenance();
     this.canvasRenderer.setMode('town');
     this.canvasRenderer.setTownHeroY(0.65);
     soundManager.playBgm('town');
@@ -254,6 +344,7 @@ export class TypingWorldApp {
   }
 
   private openTrainingDojo(): void {
+    if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     this.disposeSubControllers();
     this.view = 'training';
     this.trainingResult = null;
@@ -264,6 +355,7 @@ export class TypingWorldApp {
   }
 
   private openGameCenter(initialMode: GameCenterMode | null = null): void {
+    if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     if(apiClient.isSchoolMode()){this.openTrainingDojo();return;}
     this.disposeSubControllers();
     this.view = 'gamecenter';
@@ -272,6 +364,7 @@ export class TypingWorldApp {
   }
 
   private openOnlineMode(tab: OnlineTab): void {
+    if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     this.disposeSubControllers();
     this.view = 'online';
     this.syncWindowGameState();
@@ -279,6 +372,7 @@ export class TypingWorldApp {
   }
 
   private openWorldMode(subView: WorldSubView): void {
+    if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     if(apiClient.isSchoolMode()&&subView!=='collection'){this.openTrainingDojo();return;}
     this.disposeSubControllers();
     this.view = 'world';
@@ -287,6 +381,7 @@ export class TypingWorldApp {
   }
 
   private openPartyEvents(tab: PartyHubTab): void {
+    if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     if(apiClient.isSchoolMode()){this.openTrainingDojo();return;}
     this.disposeSubControllers();
     this.view = 'party';
@@ -295,6 +390,8 @@ export class TypingWorldApp {
   }
 
   private openAdminDashboard(): void {
+    if(this.maintenanceBlocked()&&!this.mayManageMaintenance()){this.showMaintenanceGate();return;}
+    this.removeMaintenanceGate();
     this.disposeSubControllers();
     this.view = 'admin';
     this.syncWindowGameState();
@@ -302,6 +399,7 @@ export class TypingWorldApp {
   }
 
   private startTrainingRun(subMode: TrainingSubMode): void {
+    if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     if(this.savingTraining)return;
     this.stopExamTimer();this.trainingError='';
     this.setFocusMode(['FOCUS','EXAM','HOME','PRACTICAL','GHOST','ENDLESS'].includes(subMode));
@@ -491,6 +589,8 @@ export class TypingWorldApp {
 
   // ==================== RENDERING ====================
   private render(): void {
+    if(this.view!=='auth'&&this.maintenanceBlocked()&&!(this.view==='admin'&&this.mayManageMaintenance())){this.showMaintenanceGate();return;}
+    if(this.view==='maintenance')return;
     if (this.view === 'settings') {this.renderSettings();}
     else if (this.view === 'auth') {
       this.renderAuthScreen();
@@ -705,9 +805,7 @@ export class TypingWorldApp {
                 : ''
             }
             <button class="rpg-btn rpg-btn-secondary" id="btn-settings" style="min-height:34px;font-size:12px">設定</button>
-            <button class="rpg-btn rpg-btn-secondary" id="btn-mute" style="padding:6px 10px; min-height:34px; font-size:12px;">
-              ${soundManager.isMuted() ? '🔇 OFF' : '🔊 ON'}
-            </button>
+            
             <button class="rpg-btn rpg-btn-secondary" id="btn-logout" style="padding:6px 10px; min-height:34px; font-size:12px;">
               ログアウト
             </button>
@@ -767,16 +865,13 @@ export class TypingWorldApp {
     this.overlay.querySelector<HTMLDetailsElement>('#lobby-gifts')?.addEventListener('toggle',e=>{this.giftOpen=(e.currentTarget as HTMLDetailsElement).open;});
     this.overlay.querySelector('#gift-read')?.addEventListener('click',async()=>{try{await apiClient.markGiftsRead();this.lobbyData=await apiClient.getLobbyBootstrap();this.render();}catch{}});
     this.overlay.querySelector('#btn-settings')?.addEventListener('click',()=>{this.disposeSubControllers();this.view='settings';this.render();});
-    this.overlay.querySelector('#btn-mute')?.addEventListener('click', () => {
-      this.preferences.muted=soundManager.toggleMute();this.storePreferences();
-      this.render();
-    });
     this.overlay.querySelector('#btn-logout')?.addEventListener('click', async () => {
       soundManager.playSfx('btn_click');
       try { await apiClient.logout(); } catch { window.alert('ログアウトできませんでした。通信を確認して再試行してください。'); return; }
       this.disposeSubControllers();
       this.lobbyData = null;this.syncCosmetics();
       this.view = 'auth';
+      this.maintenanceVerified=false;this.reloadRevision=null;this.removeMaintenanceGate();setTypingBlocked(false);
       this.canvasRenderer.setTownHeroY(0.90);
       this.syncWindowGameState();
       this.render();
@@ -847,7 +942,7 @@ export class TypingWorldApp {
             }<span class="romaji-todo">${escapeHtml(restRomaji)}</span>
           </div>
           <div class="romaji-hint">
-            キーボードでそのまま入力してください！（ESCで中断 ／ タブレットは下をタップ）
+            英数モード（半角英字）で入力してください！（ESCで中断 ／ タブレットは下をタップ）
           </div>
           <input id="mobile-typing-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
           <div style="margin-top:10px; display:flex; justify-content:center; gap:8px;">
@@ -940,9 +1035,7 @@ export class TypingWorldApp {
             <div class="metric-chip">速度 <strong id="live-cpm">${this.computeLiveCpm()}</strong></div>
             <div class="metric-chip">正確率 <strong id="live-acc" style="color:#4ade80;">${accStr}</strong></div>
             <div class="metric-chip">コンボ <strong id="live-combo" style="color:#38bdf8;">${this.combo}</strong></div>
-            <button class="rpg-btn rpg-btn-secondary" id="btn-mute-dojo" style="min-height:32px; padding:4px 10px; font-size:12px;">
-              ${soundManager.isMuted() ? '🔇' : '🔊'}
-            </button>
+            
           </div>
         </header>
         ${centerHtml}
@@ -958,10 +1051,6 @@ export class TypingWorldApp {
     this.overlay.querySelector('#btn-back-lobby-res')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');
       void this.enterLobby();
-    });
-    this.overlay.querySelector('#btn-mute-dojo')?.addEventListener('click', () => {
-      this.preferences.muted=soundManager.toggleMute();this.storePreferences();
-      this.render();
     });
     this.overlay.querySelector('#btn-retry-run')?.addEventListener('click', () => {
       this.startTrainingRun(this.trainingSubMode);

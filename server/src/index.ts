@@ -6,7 +6,9 @@ import path from 'node:path';
 import { GameService } from './gameService.js';
 import { verifySessionToken } from './auth/cryptoAuth.js';
 const game=new GameService();
-const allowed=new Set('snapshot login logout registerWithClass submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet bulkGift createCosmetic markGiftsRead setSchoolMode createTypingEvent submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
+const allowed=new Set('snapshot login logout registerWithClass changeDisplayName requestGlobalReload submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet bulkGift createCosmetic markGiftsRead setSchoolMode createTypingEvent submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
+// During maintenance, only login/logout, reads and role-checked administration remain.
+const maintenanceAllowed=new Set('snapshot login logout registerWithClass requestGlobalReload leaveRoom createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent setSchoolMode createTypingEvent giftCosmetic bulkGift createCosmetic'.split(' '));
 const volatile=new Set(['snapshot','login','roomInfo','createOnlineRoom','joinOnlineRoomByCode','addBotToRoom','leaveRoom','startRoom','finishRoom','updateRoomProgress']);
 const root=process.cwd();
 const production=process.env.NODE_ENV==='production';
@@ -34,6 +36,7 @@ let cacheBytes=0;
 const server=http.createServer(async(req,res)=>{try{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
 const url=new URL(req.url||'/','http://localhost');
+if(url.pathname==='/api/maintenance'&&req.method==='GET'){await queue;json(res,200,game.getServerControlState());return;}
 if(url.pathname==='/api/health'){try{if(pool)await pool.query('SELECT 1');json(res,200,{status:'ok',storage:pool?'postgresql':'local-file'});}catch{json(res,503,{status:'unavailable'});}return;}
 if(url.pathname==='/api/game'&&req.method==='POST'){
  if(req.headers['sec-fetch-site']==='cross-site'||!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json')){json(res,403,{error:'不正なリクエストです。'});return;}
@@ -47,6 +50,7 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
    if(method==='logout'){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,200,{result:null});return;}
    const token=String(req.headers.authorization||'').replace(/^Bearer /,'')||cookieToken(req);const identity=verifySessionToken(token);game.selectUser(auth?null:identity?.userId||null);
    if(!auth&&!game.getActiveUser()?.isActive){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,401,{error:'ログインが必要です。'});return;}
+   if(game.getMaintenanceState().enabled&&!maintenanceAllowed.has(method)){json(res,503,{error:'現在メンテナンス中です。プレイは停止されています。',code:'MAINTENANCE'});return;}
    if(!auth&&game.isSchoolMode()&&game.getActiveUser()?.role==='PLAYER'&&['submitGameCenterSession','completeAdventureEncounter','completeLifeActivity','upgradeTownBuilding','submitPartyOrEventSession','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress'].includes(method))throw Error('授業モード中は学習機能をご利用ください。');
    if(!auth&&!volatile.has(method)&&!rate('write:'+identity?.userId,50,60000)){json(res,429,{error:'操作が多すぎます。'});return;}
    if(method==='submitTrainingSession'||method==='submitGameCenterSession'){const s=args[0];if(!s||!Number.isFinite(s.durationMs)||s.durationMs<1000||s.durationMs>86400000||![s.correctKeystrokes,s.missKeystrokes,s.totalKeystrokes,s.completedWords,s.maxCombo].every(n=>Number.isSafeInteger(n)&&n>=0)||s.totalKeystrokes!==s.correctKeystrokes+s.missKeystrokes||s.completedWords>s.correctKeystrokes||s.correctKeystrokes/s.durationMs>0.02||s.totalKeystrokes/s.durationMs>0.04||s.maxCombo>s.correctKeystrokes||!Number.isFinite(s.rewardMultiplier??1)||(s.rewardMultiplier??1)<0||(s.rewardMultiplier??1)>3)throw Error('スコアが不正です。');}

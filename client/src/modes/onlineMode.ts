@@ -202,7 +202,7 @@ export class OnlineModeController {
   }
 
   private beginRoomMatch():void {
-    if(!this.activeRoom)return;
+    if(!this.active||!this.activeRoom)return;
     this.lastMatchStart=this.activeRoom.matchStartedAt??Date.now();
     this.matchQuestions = this.activeRoom.matchQuestions??apiClient.getQuestions('WORD', {});
     this.matchQIdx = 0;
@@ -438,7 +438,7 @@ export class OnlineModeController {
           <div class="romaji-box" id="onl-romaji">
             <span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''}<span class="romaji-todo">${escapeHtml(rest)}</span>
           </div>
-          <input id="online-mobile-input" class="sr-only-input" type="text" autocomplete="off" />
+          <div class="romaji-hint">英数モード（半角英字）のみ</div><input id="online-mobile-input" class="sr-only-input" type="text" autocomplete="off" />
           <div id="onl-board" style="margin-top:12px; display:flex; flex-direction:column; gap:6px; text-align:left;">
             ${room.participants
               .map(

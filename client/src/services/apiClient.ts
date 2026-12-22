@@ -26,6 +26,7 @@ import type {
   GameModeMeta,
   LifeActivityId,
   MaintenanceState,
+  ServerControlState,
   MaterialId,
   OnlineRoomInfo,
   PlayerWorldProgress,
@@ -63,7 +64,7 @@ class ApiClient {
   private refreshTask:Promise<void>|null=null;
   private async call(method:string,args:unknown[]=[]): Promise<any> {
     const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress'].includes(method)})});
-    let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) {const err=new Error(payload.error || 'サーバーとの通信に失敗しました。');Object.assign(err,{status:response.status});throw err;}
+    let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) {if(payload.code==='MAINTENANCE')window.dispatchEvent(new Event('tw-maintenance'));const err=new Error(payload.error || 'サーバーとの通信に失敗しました。');Object.assign(err,{status:response.status});throw err;}
     if(payload.snapshot){this.data=payload.snapshot;this.lastSnapshot=Date.now();}
     
     return payload.result;
@@ -88,7 +89,11 @@ class ApiClient {
   getWorldProgress():PlayerWorldProgress{return this.data.progress;}
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
   getEventBanner():EventBannerInfo{return this.data.banner;}
-  getMaintenanceState():MaintenanceState{return this.data.maintenance;}
+  getMaintenanceState():MaintenanceState{return this.data?.maintenance??{enabled:false,message:''};}
+  async fetchMaintenance():Promise<ServerControlState>{const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4000);try{const r=await fetch('/api/maintenance',{cache:'no-store',credentials:'same-origin',signal:controller.signal});if(!r.ok)throw Error('状態確認に失敗しました');const value=await r.json();if(typeof value.enabled!=='boolean'||typeof value.message!=='string'||typeof value.reloadRevision!=='string')throw Error('状態確認に失敗しました');if(this.data){this.data.maintenance={enabled:value.enabled,message:value.message};this.data.reloadRevision=value.reloadRevision;}return value;}finally{clearTimeout(timeout);}}
+  getReloadRevision():string {return this.data?.reloadRevision??'initial';}
+  async requestGlobalReload():Promise<string>{return this.call('requestGlobalReload');}
+  async changeDisplayName(name:string):Promise<UserProfile>{return this.call('changeDisplayName',[name]);}
   getQuestions(mode:string,weakKeys:Record<string,number>,category?:TypingQuestion['category']):TypingQuestion[]{if(mode==='HOME'||mode==='PRACTICAL')return lessonQuestions(mode);const all:TypingQuestion[]=this.data?.questions??INITIAL_TYPING_QUESTIONS;const pool=category?all.filter(q=>q.category===category):all;return pool.length?selectLearningQuestions(pool,mode,weakKeys):[];}
   listAllQuestions():TypingQuestion[]{return (this.data?.questions??INITIAL_TYPING_QUESTIONS).filter(isJapaneseQuestion);}
   getRankings(scope:RankingScope='GLOBAL',sort:RankingSortBy='CPM'):RankingEntry[]{return this.data?.rankings[scope+':'+sort]??[];}
