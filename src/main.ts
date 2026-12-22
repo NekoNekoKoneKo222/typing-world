@@ -21,6 +21,12 @@ async function bootstrap(): Promise<void> {
   let last:{x:number;y:number;time:number}|null=null;
   const control=(target:EventTarget|null)=>target instanceof Element?target.closest<HTMLElement>('button,[role="button"],a[href]'):null;
   document.addEventListener('touchstart',e=>{if(e.touches.length!==1||editable(e.target)){start=null;return;}const t=e.touches[0];start={x:t.clientX,y:t.clientY,id:t.identifier};},{capture:true,passive:true});
+  // A swipe must never be interpreted as the second tap of a double-tap.
+  document.addEventListener('touchmove',e=>{
+    if(!start)return;
+    const t=Array.from(e.touches).find(t=>t.identifier===start!.id);
+    if(!t||e.touches.length!==1||Math.hypot(t.clientX-start.x,t.clientY-start.y)>12){start=null;last=null;}
+  },{capture:true,passive:true});
   document.addEventListener('touchcancel',()=>{start=null;last=null;},{capture:true,passive:true});
   document.addEventListener('touchend',e=>{
     if(!start||editable(e.target)||e.touches.length){start=null;last=null;return;}

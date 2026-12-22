@@ -290,6 +290,8 @@ export class TypingWorldApp {
   private stopExamTimer():void {if(this.examTimer!==undefined){window.clearInterval(this.examTimer);this.examTimer=undefined;}}
   private setFocusMode(value:boolean):void {this.focusMode=value;document.body.classList.toggle('focus-typing',value);if(value){this.canvasRenderer.pause();soundManager.playBgm('none');}else this.canvasRenderer.resume();}
   private disposeSubControllers(): void {
+    this.overlay.scrollTop = 0;
+    this.overlay.scrollLeft = 0;
     this.canvasRenderer.cancelClearCinematic();    this.trainingRunning = false;this.stopExamTimer();this.setFocusMode(false);
     this.gameCenter.dispose();
     this.onlineMode.dispose();
