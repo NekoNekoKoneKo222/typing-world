@@ -25,7 +25,7 @@ export function upgradeCost(item:GearItem){return (item.upgrade+1)*3+RARITIES.in
 export function salvageValue(item:GearItem){return 1+RARITIES.indexOf(item.rarity)*2+item.upgrade*2;}
 export function gearRating(item:GearItem){return Math.round((item.power*3+item.hp+item.defense*4+item.affixes.reduce((sum,a)=>sum+a.value,0))*(1+item.upgrade*.1));}
 export function statsForLoot(loot:LootProgress):GearStats {
- const s:GearStats={power:0,hp:100,defense:0,weapon:'sword',affixes:{},sets:{},normalMult:1,heavyMult:1,ultimateMult:1,healing:35,attackInterval:1,materialMult:1};
+ const s:GearStats={power:0,hp:100,defense:0,weapon:'sword',affixes:{},sets:{},normalMult:1,heavyMult:1,ultimateMult:1,healing:45,attackInterval:1,materialMult:1};
  for(const slot of SLOTS){const item=loot.items.find(x=>x.id===loot.equipped[slot]&&x.slot===slot);if(!item)continue;const m=1+item.upgrade*.1;s.power+=Math.round(item.power*m);s.hp+=Math.round(item.hp*m);s.defense+=Math.round(item.defense*m);if(item.weapon)s.weapon=item.weapon;if(item.set)s.sets[item.set]=(s.sets[item.set]??0)+1;for(const a of item.affixes)s.affixes[a.id]=Math.min(50,(s.affixes[a.id]??0)+Math.round(a.value*m));}
  if((s.sets.flame??0)>=3)s.heavyMult+=.2;if((s.sets.frost??0)>=3)s.attackInterval+=.15;if((s.sets.rogue??0)>=3)s.normalMult+=.15;if((s.sets.holy??0)>=3){s.hp+=20;s.healing+=10;}if((s.sets.mage??0)>=3)s.ultimateMult+=.25;if((s.sets.travel??0)>=3)s.materialMult+=.2;
  if(s.weapon==='sword')s.normalMult+=.1;if(s.weapon==='greatsword'){s.heavyMult+=.35;s.normalMult-=.15;}if(s.weapon==='staff'){s.heavyMult+=.25;s.ultimateMult+=.1;}if(s.weapon==='bow')s.affixes.perfect=Math.min(50,(s.affixes.perfect??0)+15);if(s.weapon==='dual')s.normalMult+=.3;if(s.weapon==='book'){s.healing+=10;s.ultimateMult+=.2;}

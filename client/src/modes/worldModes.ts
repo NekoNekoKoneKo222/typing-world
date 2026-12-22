@@ -63,14 +63,14 @@ export class WorldModesController {
   }
   private updateAdventureHud(){
     const r=this.advRun;if(!r||r.phase!=='fight')return;
-    const now=r.serverNow+Date.now()-this.advReceivedAt,remaining=Math.max(0,r.nextAttackAt-now),warn=remaining<3500;
+    const now=r.serverNow+Date.now()-this.advReceivedAt,remaining=Math.max(0,r.nextAttackAt-now),warn=remaining<5000;
     const hp=this.overlay.querySelector('#adv-hero-hp');if(hp)hp.textContent='HP '+r.heroHp+'/'+r.maxHp;
     const enemy=this.overlay.querySelector('#adv-enemy-hp');if(enemy)enemy.textContent='敵HP '+r.enemyHp+'/'+r.enemyMaxHp;
     const heroBar=this.overlay.querySelector<HTMLElement>('#adv-hero-bar');if(heroBar)heroBar.style.width=100*r.heroHp/r.maxHp+'%';
     const enemyBar=this.overlay.querySelector<HTMLElement>('#adv-enemy-bar');if(enemyBar)enemyBar.style.width=100*r.enemyHp/r.enemyMaxHp+'%';
     const txt=this.overlay.querySelector('#adv-warning');if(txt)txt.textContent=(warn?'⚠ ':'')+'攻撃まで '+(remaining/1000).toFixed(1)+'秒・残り '+Math.ceil(Math.max(0,r.deadline-now)/1000)+'秒・部屋 '+r.room+'/'+r.rooms+'｜'+(this.advPending?'入力確認中…':this.errorMsg||r.message);
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>{const style=b.dataset.advStyle as AdventureSkill;b.classList.toggle('selected',style===this.advStyle);b.disabled=!!this.advPending||!!this.advRaw||!this.canSkill(style);if(style==='heal')b.textContent='🌿 回復 ('+r.heals+')';if(style==='ultimate')b.textContent='✨ 必殺 '+r.energy+'/4';});
-    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:r.enemyHp/r.enemyMaxHp,heroHpPct:r.heroHp/r.maxHp,phase:warn?'defense':'normal',guarding:r.guard,monsterWindupPct:warn?1-remaining/3500:0});
+    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:r.enemyHp/r.enemyMaxHp,heroHpPct:r.heroHp/r.maxHp,phase:warn?'defense':'normal',guarding:r.guard,monsterWindupPct:warn?1-remaining/5000:0});
   }
   private applyAdventure(r:AdventureState){
     const old=this.advRun;this.advRun=r;this.advReceivedAt=Date.now();this.selectedArea=WORLD_AREAS.find(a=>a.id===r.areaId)??this.selectedArea;this.combo=r.combo;
@@ -342,7 +342,7 @@ export class WorldModesController {
         </header>
 
         <div class="rpg-panel typing-stage-card interactive" style="margin-top:10px;">
-          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><p id="adv-warning" class="arcade-event"></p><div class="arcade-skills"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替（入力開始前）</div>`:''}
+          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><p id="adv-warning" class="arcade-event"></p><div class="arcade-skills"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法（短文）</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替（入力開始前）｜強魔法は短い呪文・防御と回復は短い単語</div>`:''}
           <div class="prompt-display-jp" id="w-prompt">${escapeHtml(p.display)}</div>
           <div class="prompt-kana" id="w-kana">
             <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>

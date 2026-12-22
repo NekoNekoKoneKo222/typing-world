@@ -1,22 +1,35 @@
 import {randomInt,randomUUID} from 'node:crypto';
-import {BATTLE_NORMAL_WORDS,BATTLE_HEAVY_SENTENCES,BATTLE_DEFENSE_WORDS} from '../../../shared/constants/gameCenterData.js';
+import {BATTLE_NORMAL_WORDS} from '../../../shared/constants/gameCenterData.js';
 import {WORLD_AREAS} from '../../../shared/constants/worldData.js';
 import {RomajiTypingFSM} from '../../../shared/typing/romajiEngine.js';
 import {ADVENTURE_SKILLS,type AdventureSkill,type AdventureState,type AdventureMode,type GearStats,type DungeonChoice} from '../../../shared/loot/gear.js';
 export interface AdventureRun extends AdventureState {lastTurnAt:number;burn:number;revengeReady:boolean;}
-const healWords=[{display:'かいふくまほう',reading:'かいふくまほう'},{display:'いのちのひかり',reading:'いのちのひかり'}];
+// Dedicated PvE prompts: long training sentences should not be used as combat spells.
+const words=(readings:string[])=>readings.map(reading=>({display:reading,reading}));
+const heavyWords=words(['ほのおのまほう','こおりのやいば','いなずまのや','ひかりのつるぎ','だいちのいかり','やみのまほう','ほしのかがやき','りゅうのほのお','しんくのほのお','てんくうのいかり','きせきのひかり','しんぴのまほう']);
+const ultimateWords=words(['せいなるひかりのや','ほしぞらのまほうじん','だいちをゆらすいかり','ほのおをまとうつるぎ']);
+const guardWords=words(['たて','まもれ','ふせげ','がーど','ばりあ']);
+const healWords=words(['かいふく','いやし','ひかり','ちゆ']);
+const keyLength=(reading:string)=>new RomajiTypingFSM(reading).getDisplayState().remainingRomaji.length;
+const normalWords=BATTLE_NORMAL_WORDS.filter(q=>{const len=keyLength(q.reading);return len>=5&&len<=10;});
+const dualWords=normalWords.filter(q=>keyLength(q.reading)<=7);
 const pick=<T>(pool:T[])=>pool[randomInt(pool.length)];
 function promptSet(s:GearStats):AdventureState['questions']{
- const short=BATTLE_NORMAL_WORDS.filter(q=>q.reading.length<=5);
- const normal=s.weapon==='dual'&&short.length?short:BATTLE_NORMAL_WORDS;
- return {normal:pick(normal),heavy:pick(BATTLE_HEAVY_SENTENCES),guard:pick(BATTLE_DEFENSE_WORDS),heal:pick(healWords),ultimate:pick(BATTLE_HEAVY_SENTENCES)};
+ const normal=s.weapon==='dual'&&dualWords.length?dualWords:normalWords;
+ return {normal:pick(normal),heavy:pick(heavyWords),guard:pick(guardWords),heal:pick(healWords),ultimate:pick(ultimateWords)};
+}
+function enemyInterval(r:AdventureRun,first=false){
+ const level=WORLD_AREAS.find(a=>a.id===r.areaId)!.recommendedLevel;
+ const base=r.isBoss?17000:r.isElite?18000:19000;
+ const difficulty=Math.min(4500,(level-1)*350)+(r.mode==='hard'?1000:0);
+ return Math.round((base-difficulty+(first?3000:0))*r.stats.attackInterval);
 }
 function startFight(r:AdventureRun,boss:boolean,elite:boolean,now:number){
  const area=WORLD_AREAS.find(a=>a.id===r.areaId)!;
  r.phase='fight';r.choices=[];r.isBoss=boss;r.isElite=elite;
  const mult=elite?1.6:r.mode==='hard'?1.25:1;
  r.enemyMaxHp=Math.round((boss?area.bossHp:area.monsterHp)*mult);r.enemyHp=r.enemyMaxHp;r.guard=false;r.burn=0;r.revengeReady=false;
- r.questions=promptSet(r.stats);r.turn++;r.lastTurnAt=now;r.nextAttackAt=now+Math.round(14000*r.stats.attackInterval);
+ r.questions=promptSet(r.stats);r.turn++;r.lastTurnAt=now;r.nextAttackAt=now+enemyInterval(r,true);
  r.message=boss?'ボスが出現！':elite?'精鋭モンスター！':'モンスターが出現！';
 }
 export function createAdventure(areaId:string,mode:AdventureMode,stats:GearStats,now=Date.now()):AdventureRun{
@@ -48,11 +61,11 @@ export function advanceAdventure(r:AdventureRun,now=Date.now()){
  if(r.phase!=='fight')return r;
  const area=WORLD_AREAS.find(a=>a.id===r.areaId)!;
  while(now>=r.nextAttackAt&&r.phase==='fight'){
-  const aff=r.stats.affixes;const base=(r.isBoss?22:r.isElite?20:15)+Math.floor(area.recommendedLevel/4);
+  const aff=r.stats.affixes;const base=(r.isBoss?17:r.isElite?15:11)+Math.floor(area.recommendedLevel/4)+(r.mode==='hard'?3:0);
   const damage=r.guard?0:Math.max(4,base-r.stats.defense);
   if(r.guard){const reflect=aff.guardian??0;r.enemyHp=Math.max(0,r.enemyHp-reflect);r.message='防御成功！'+(reflect?' 反撃 '+reflect:'');}
   else{r.heroHp=Math.max(0,r.heroHp-damage);r.minHp=Math.min(r.minHp,r.heroHp);r.revengeReady=true;r.message='敵から '+damage+' ダメージ！';}
-  r.guard=false;r.nextAttackAt+=Math.round((r.isBoss?11000:14000)*r.stats.attackInterval);
+  r.guard=false;r.nextAttackAt+=enemyInterval(r);
   if(r.heroHp<=0){r.phase='lost';r.message='敗北… 装備を見直して再挑戦！';}
   else if(r.enemyHp<=0)winFight(r,now);
  }return r;
@@ -73,7 +86,7 @@ export function performAdventureAction(r:AdventureRun,turn:number,skill:Adventur
  if(skill==='guard'){r.guard=true;r.message='次の攻撃を完全防御！';}
  else if(skill==='heal'){r.heroHp=Math.min(r.maxHp,r.heroHp+s.healing);r.heals--;r.message='回復魔法！';}
  else{
-  const base=skill==='normal'?(32+s.power*.8)*s.normalMult:skill==='heavy'?(105+s.power*1.6)*s.heavyMult:(180+s.power*2)*s.ultimateMult;
+  const base=skill==='normal'?(36+s.power*.8)*s.normalMult:skill==='heavy'?(90+s.power*1.6)*s.heavyMult:(165+s.power*2)*s.ultimateMult;
   let mult=Math.min(1.5,1+r.combo/100);
   if(!miss)mult+= (a.perfect??0)/100;
   mult+= (a.combo??0)/100*Math.min(1,r.combo/30);

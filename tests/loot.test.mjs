@@ -29,3 +29,33 @@ test('dungeon rooms, final boss, time limit, unique secrets',()=>{
  advanceAdventure(r,r.deadline);assert.equal(r.phase,'lost');
  const l=emptyLoot();assert.equal(secretGear(l,r,0,true).filter(x=>x.template==='secret-world').length,1);assert.equal(secretGear(l,r,0,true).filter(x=>x.template==='secret-world').length,0);
 });
+
+test('PvE spells use short, bounded romaji prompts, even for beginners',()=>{
+ const basic=statsForLoot(emptyLoot());
+ for(let i=0;i<100;i++){
+  const r=createAdventure('START_TOWN','hunt',basic,1000);
+  for(const [skill,min,max] of [['normal',5,10],['heavy',11,14],['guard',4,6],['heal',4,7],['ultimate',17,19]]){
+    const keys=type(r,skill);assert.ok(keys.length>=min&&keys.length<=max,skill+': '+keys);
+    const fsm=new RomajiTypingFSM(r.questions[skill].reading);for(const key of keys)fsm.handleKey(key);assert.equal(fsm.isComplete(),true);
+  }
+ }
+});
+test('slow beginner can defeat the first boss, while higher areas remain faster and stronger',()=>{
+ const stats=statsForLoot(emptyLoot());
+ const boss=createAdventure('START_TOWN','boss',stats,1000);
+ assert.equal(boss.nextAttackAt-1000,20000);
+ let now=1000;
+ // A 30 CPM typer can finish two spells even when the boss hits during typing.
+ for(let i=0;i<3&&boss.phase==='fight';i++){
+  const keys=type(boss,'heavy');now+=keys.length*2000;performAdventureAction(boss,boss.turn,'heavy',keys,now);
+ }
+ assert.equal(boss.phase,'won');assert.ok(boss.heroHp>0);
+ const high=createAdventure('SKY_ISLAND','boss',stats,1000);
+ assert.ok(high.nextAttackAt<21000);advanceAdventure(high,high.nextAttackAt);
+ assert.ok(high.heroHp<83);
+});
+test('short recovery spell restores 45 HP without requiring a long sentence',()=>{
+ const r=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000);r.heroHp=25;
+ performAdventureAction(r,r.turn,'heal',type(r,'heal'),9000);
+ assert.equal(r.heroHp,70);assert.equal(r.heals,1);
+});
