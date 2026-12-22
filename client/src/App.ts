@@ -11,6 +11,7 @@ import { COSMETIC_CATALOG } from '../../shared/constants/worldData.js';
 import { RomajiTypingFSM } from '../../shared/typing/romajiEngine.js';
 import type {
   GameCenterMode,
+  RoomPlayMode,
   MaintenanceState,
   RegisterWithClassResponse,
   TrainingSubMode,
@@ -142,7 +143,39 @@ export class TypingWorldApp {
   private offlineQueue():{userId:string;submission:TypingSessionSubmission}[]{try{return JSON.parse(localStorage.getItem('tw-pending-training')||'[]');}catch{return [];}}
   private async flushOffline():Promise<void>{const user=apiClient.getActiveUser();if(!user||!navigator.onLine||this.offlineSyncing)return;this.offlineSyncing=true;try{let queue=this.offlineQueue();for(const entry of [...queue]){if(entry.userId!==user.userId)continue;try{await apiClient.submitTrainingSession(entry.submission);}catch(e){if(!(e instanceof Error&&e.message==='SESSION_ALREADY_SAVED'))break;}queue=queue.filter(x=>x.submission.sessionId!==entry.submission.sessionId);localStorage.setItem('tw-pending-training',JSON.stringify(queue));}if(this.view==='lobby'){this.lobbyData=await apiClient.getLobbyBootstrap();this.render();}}catch{}finally{this.offlineSyncing=false;}}
   private researchHtml(stats:TypingStatsSummary|undefined):string{const hist=stats?.recentSessions??[];const chart=(days:number)=>{const since=Date.now()-days*86400000;const rows=hist.filter(r=>Date.parse(r.createdAt)>=since).reverse();const max=Math.max(100,...rows.map(r=>r.cpm));return rows.length?`<div class="evo-chart">${rows.map(r=>`<div title="${escapeHtml(new Date(r.createdAt).toLocaleString('ja-JP'))} / ${r.cpm} CPM" style="height:${Math.max(3,100*r.cpm/max)}%"></div>`).join('')}</div><p>${rows.length}回 / 平均 ${Math.round(rows.reduce((s,r)=>s+r.cpm,0)/rows.length)} CPM</p>`:'記録なし';};const avg=stats?.avgCpm??0,acc=stats?.avgAccuracy??0;const long=hist.filter(r=>r.durationMs>=60000);const consistency=hist.length>=2?Math.max(0,100-Math.round(Math.sqrt(hist.reduce((s,r)=>s+(r.cpm-avg)**2,0)/hist.length)/Math.max(1,avg)*100)):0;return `<details class="academy-details"><summary>タイピング研究所 / 成長グラフ</summary><p>速度 ${avg} CPM・正確性 ${acc}%・60秒以上の練習 ${long.length}回・速度安定度 ${hist.length>=2?consistency+'%':'未計測'}・計測キー ${Object.keys(stats?.keyStats??{}).length}種類</p><p>累計正打 ${stats?.totalCorrect??0} / 完璧な練習 ${stats?.perfectRuns??0}回</p>${[1,7,30].map(d=>`<h4>直近${d}日</h4>${chart(d)}`).join('')}<p>直近50回の記録を表示。おすすめ：${acc<95?'苦手キー克服':long.length<3?'エンドレス・長文':'ゴースト対戦'}</p></details>`;}
-  private lobbyTab='learn';
+  private lobbyTab='play';
+  private townX=2;
+  private townY=2;
+  private townPlaces=[{x:0,y:0,id:'ADVENTURE',label:'冒険ギルド',icon:'🏰'},{x:2,y:0,id:'FRIENDS',label:'闘技場',icon:'⚔️'},{x:4,y:0,id:'PARTY',label:'ゲームセンター',icon:'🎮'},{x:0,y:2,id:'TRAINING',label:'道場',icon:'📚'},{x:4,y:2,id:'LIFE',label:'農園',icon:'🌾'},{x:0,y:4,id:'COLLECTION',label:'商店',icon:'🛍️'},{x:2,y:4,id:'QUESTS',label:'掲示板',icon:'📜'},{x:4,y:4,id:'WORLD',label:'イベント広場',icon:'🎪'}];
+  private moveTown(dx:number,dy:number){
+    if(this.view!=='lobby'||this.lobbyTab!=='town')return;
+    this.townX=Math.max(0,Math.min(4,this.townX+dx));this.townY=Math.max(0,Math.min(4,this.townY+dy));
+    this.updateTown();
+  }
+  private updateTown(){
+    this.overlay.querySelectorAll<HTMLElement>('[data-town-cell]').forEach(el=>{el.classList.toggle('town-current',el.dataset.townCell===this.townX+','+this.townY);const marker=el.querySelector<HTMLElement>('.town-marker');if(marker)marker.hidden=el.dataset.townCell!==this.townX+','+this.townY;});
+    const place=this.townPlaces.find(p=>p.x===this.townX&&p.y===this.townY);const btn=this.overlay.querySelector<HTMLButtonElement>('#town-enter');if(btn){btn.disabled=!place;btn.textContent=place?place.label+' に入る':'施設へ移動しよう';}
+  }
+  private enterTownPlace(){const place=this.townPlaces.find(p=>p.x===this.townX&&p.y===this.townY);if(place)this.openLobbyMode(place.id);}
+  private renderTownMap(){
+    return `<div class="town-hub"><div class="town-map" style="--town-skin:${escapeHtml(apiClient.getCosmetics().find(c=>c.id===this.lobbyData?.profile.avatarSkin)?.accentColor??'#38bdf8')}">${Array.from({length:25},(_,i)=>{const x=i%5,y=Math.floor(i/5),p=this.townPlaces.find(p=>p.x===x&&p.y===y);return `<button class="town-cell ${p?'town-building':''}" data-town-cell="${x},${y}" aria-label="${p?.label??'道'}">${p?`<span>${p.icon}</span><small>${p.label}</small>`:'<span class="town-grass"></span>'}<span class="town-marker" hidden>●</span></button>`;}).join('')}</div><div class="town-controls"><button class="rpg-btn" data-town-move="0,-1">↑</button><div><button class="rpg-btn" data-town-move="-1,0">←</button><button class="rpg-btn" data-town-move="0,1">↓</button><button class="rpg-btn" data-town-move="1,0">→</button></div><button class="rpg-btn rpg-btn-emerald" id="town-enter">施設に入る</button><small>WASD・方向キーで移動、Enterで入る。タップ操作にも対応。</small></div></div>`;
+  }
+  private openLobbyMode(id:string|undefined){
+    if(id==='QUICK_BOMB')this.openOnlineMode('rooms','PARTY_BOMB');
+    else if(id==='QUICK_CHAOS')this.openOnlineMode('rooms','CHAOS_RACE');
+    else if(id==='QUICK_FOCUS'||id==='QUICK_EXAM'){this.openTrainingDojo();this.startTrainingRun(id==='QUICK_FOCUS'?'FOCUS':'EXAM');}
+    else if(id==='QUICK_PARTY')this.openPartyEvents('party');
+    else if(id==='TRAINING')this.openTrainingDojo();
+    else if(id==='PARTY')this.openGameCenter(null);
+    else if(id==='BATTLE')this.openGameCenter('BATTLE');
+    else if(id==='RANKING')this.openOnlineMode('ranking');
+    else if(id==='FRIENDS')this.openOnlineMode('rooms');
+    else if(id==='ADVENTURE')this.openWorldMode('adventure');
+    else if(id==='LIFE')this.openWorldMode('life');
+    else if(id==='COLLECTION')this.openWorldMode('collection');
+    else if(id==='QUESTS')this.openWorldMode('quests');
+    else if(id==='WORLD')this.openPartyEvents('events');
+  }
   private trainingTab='basic';
   private lobbyExtrasOpen=false;
   private giftOpen=false;
@@ -363,12 +396,12 @@ export class TypingWorldApp {
     this.gameCenter.open(initialMode);
   }
 
-  private openOnlineMode(tab: OnlineTab): void {
+  private openOnlineMode(tab: OnlineTab,mode:RoomPlayMode='VERSUS_RACE'): void {
     if(this.maintenanceBlocked()){this.showMaintenanceGate();return;}
     this.disposeSubControllers();
     this.view = 'online';
     this.syncWindowGameState();
-    this.onlineMode.open(tab);
+    this.onlineMode.open(tab,mode);
   }
 
   private openWorldMode(subView: WorldSubView): void {
@@ -434,6 +467,11 @@ export class TypingWorldApp {
 
   private handleGlobalKeyDown(e: KeyboardEvent): void {
     if(!validTypingKey(e))return;
+    if(this.view==='lobby'&&this.lobbyTab==='town'){
+      if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return;
+      const dirs:Record<string,[number,number]>={ArrowUp:[0,-1],w:[0,-1],ArrowDown:[0,1],s:[0,1],ArrowLeft:[-1,0],a:[-1,0],ArrowRight:[1,0],d:[1,0]};
+      const d=dirs[e.key]??dirs[e.key.toLowerCase()];if(d){e.preventDefault();this.moveTown(...d);}else if(e.key==='Enter'&&!(e.target instanceof HTMLButtonElement)){e.preventDefault();this.enterTownPlace();}return;
+    }
     if (this.view === 'gamecenter') {
       this.gameCenter.handleKeyDown(e);
       return;
@@ -458,7 +496,7 @@ export class TypingWorldApp {
       return;
     }
     if (e.key.length !== 1) return;
-    if (!/^[a-zA-Z]$/.test(e.key)) return;
+    if (!/^[a-zA-Z-]$/.test(e.key)) return;
 
     e.preventDefault();
     this.processTypingChar(e.key.toLowerCase());
@@ -765,7 +803,7 @@ export class TypingWorldApp {
     const p: UserProfile = data.profile;
     const petExp=data.worldProgress.petExp?.[p.petId]??0;
     const expPct = Math.min(100, Math.round((p.exp / Math.max(1, p.nextLevelExp)) * 100));
-    const groups=[{id:'learn',name:'学習',modes:['TRAINING','RANKING']},{id:'play',name:'対戦・ゲーム',modes:['PARTY','BATTLE','FRIENDS']},{id:'world',name:'冒険・生活',modes:['ADVENTURE','LIFE','QUESTS']},{id:'items',name:'コレクション',modes:['COLLECTION']},{id:'events',name:'イベント',modes:['WORLD']},{id:'news',name:'お知らせ',modes:[]},{id:'gifts',name:'プレゼント',modes:[]}].filter(g=>!apiClient.isSchoolMode()||['learn','items','news','gifts'].includes(g.id));if(!groups.some(g=>g.id===this.lobbyTab))this.lobbyTab='learn';const group=groups.find(g=>g.id===this.lobbyTab)!;
+    const groups=[{id:'town',name:'街を探索',modes:[]},{id:'learn',name:'学習',modes:['TRAINING','RANKING']},{id:'play',name:'対戦・ゲーム',modes:['PARTY','BATTLE','FRIENDS']},{id:'world',name:'冒険・生活',modes:['ADVENTURE','LIFE','QUESTS']},{id:'items',name:'コレクション',modes:['COLLECTION']},{id:'events',name:'イベント',modes:['WORLD']},{id:'news',name:'お知らせ',modes:[]},{id:'gifts',name:'プレゼント',modes:[]}].filter(g=>!apiClient.isSchoolMode()||['learn','items','news','gifts'].includes(g.id));if(!groups.some(g=>g.id===this.lobbyTab))this.lobbyTab='learn';const group=groups.find(g=>g.id===this.lobbyTab)!;
     const canAdmin = hasRolePermission(p.role, 'TEACHER');
     const iconItem = apiClient.getCosmetics().find((c) => c.id === p.iconId);
     const petItem = apiClient.getCosmetics().find((c) => c.id === p.petId);
@@ -818,9 +856,9 @@ export class TypingWorldApp {
             : ''
         }
 
-        <div class="sidebar-layout"><nav class="clean-nav side-nav interactive" aria-label="メインメニュー"><span class="side-nav-heading">メニュー</span>${groups.map(g=>`<button class="clean-tab ${g.id===this.lobbyTab?'selected':''}" aria-pressed="${g.id===this.lobbyTab}" data-lobby-tab="${g.id}"><span class="side-tab-symbol" aria-hidden="true">${({learn:"学",play:"戦",world:"旅",items:"装",events:"祭",news:"報",gifts:"贈"} as Record<string,string>)[g.id]}</span><span>${g.name}</span>${g.id==='gifts'&&(data.worldProgress.gifts??[]).some(x=>!x.read)?'<span class="side-unread" aria-label="新着あり"></span>':''}</button>`).join('')}</nav><div class="sidebar-content">
+        <div class="sidebar-layout"><nav class="clean-nav side-nav interactive" aria-label="メインメニュー"><span class="side-nav-heading">メニュー</span>${groups.map(g=>`<button class="clean-tab ${g.id===this.lobbyTab?'selected':''}" aria-pressed="${g.id===this.lobbyTab}" data-lobby-tab="${g.id}"><span class="side-tab-symbol" aria-hidden="true">${({town:"街",learn:"学",play:"戦",world:"旅",items:"装",events:"祭",news:"報",gifts:"贈"} as Record<string,string>)[g.id]}</span><span>${g.name}</span>${g.id==='gifts'&&(data.worldProgress.gifts??[]).some(x=>!x.read)?'<span class="side-unread" aria-label="新着あり"></span>':''}</button>`).join('')}</nav><div class="sidebar-content">
         <section class="clean-main rpg-panel interactive" ${['news','gifts'].includes(this.lobbyTab)?'hidden':''}><h2>${group.name}</h2>
-        <div class="clean-mode-grid">${GAME_MODES.filter(m=>group.modes.includes(m.id)).map(m=>`<button class="mode-card clean-mode-card" data-mode-id="${m.id}"><span class="mode-en" style="color:${m.accentColor}">${m.iconGlyph} ${m.labelEn}</span><strong class="mode-ja">${escapeHtml(m.labelJa)}</strong><span class="mode-desc">${escapeHtml(m.shortDesc)}</span></button>`).join('')}${this.lobbyTab==='learn'?'<button class="mode-card clean-mode-card" data-mode-id="QUICK_FOCUS"><span class="mode-en">FOCUS</span><strong class="mode-ja">集中タイピング</strong><span class="mode-desc">演出なしで練習</span></button><button class="mode-card clean-mode-card" data-mode-id="QUICK_EXAM"><span class="mode-en">EXAM</span><strong class="mode-ja">タイピング検定</strong><span class="mode-desc">60秒で級・段に挑戦</span></button>':''}${this.lobbyTab==='play'?'<button class="mode-card clean-mode-card" data-mode-id="QUICK_PARTY"><span class="mode-en">PARTY</span><strong class="mode-ja">パーティーゲーム</strong><span class="mode-desc">6種類のミニゲーム</span></button>':''}</div></section>
+        ${this.lobbyTab==='town'?this.renderTownMap():''}<div class="clean-mode-grid">${GAME_MODES.filter(m=>group.modes.includes(m.id)).map(m=>`<button class="mode-card clean-mode-card" data-mode-id="${m.id}"><span class="mode-en" style="color:${m.accentColor}">${m.iconGlyph} ${m.labelEn}</span><strong class="mode-ja">${escapeHtml(m.labelJa)}</strong><span class="mode-desc">${escapeHtml(m.shortDesc)}</span></button>`).join('')}${this.lobbyTab==='learn'?'<button class="mode-card clean-mode-card" data-mode-id="QUICK_FOCUS"><span class="mode-en">FOCUS</span><strong class="mode-ja">集中タイピング</strong><span class="mode-desc">演出なしで練習</span></button><button class="mode-card clean-mode-card" data-mode-id="QUICK_EXAM"><span class="mode-en">EXAM</span><strong class="mode-ja">タイピング検定</strong><span class="mode-desc">60秒で級・段に挑戦</span></button>':''}${this.lobbyTab==='play'?'<button class="mode-card clean-mode-card arcade-feature bomb-feature" data-mode-id="QUICK_BOMB"><span class="mode-en">💣 TYPING BOMB</span><strong class="mode-ja">爆弾パス対戦</strong><span class="mode-desc">最後まで生き残れ！ 2〜8人</span></button><button class="mode-card clean-mode-card arcade-feature chaos-feature" data-mode-id="QUICK_CHAOS"><span class="mode-en">⚡ CHAOS RACE</span><strong class="mode-ja">スキル対戦レース</strong><span class="mode-desc">加速・妨害・防御で勝利！ 2〜8人</span></button><button class="mode-card clean-mode-card" data-mode-id="QUICK_PARTY"><span class="mode-en">PARTY</span><strong class="mode-ja">パーティーゲーム</strong><span class="mode-desc">6種類のミニゲーム</span></button>':''}</div></section>
         <details id="lobby-extras" class="rpg-panel clean-extra interactive" ${this.lobbyTab==='news'||this.lobbyTab==='events'?'open':'hidden'}><summary>お知らせ・開催中のイベント</summary><section class="banner-row">
           <div class="rpg-panel event-banner interactive" style="border-color:${data.activeEvent.themeColor};">
             <div>
@@ -860,6 +898,10 @@ export class TypingWorldApp {
     `;
 
     if(Date.now()-this.practiceStart>=this.nextRestReminder){this.nextRestReminder+=20*60*1000;const el=document.createElement('p');el.className='rpg-panel interactive';el.textContent='20分ごとに目を休めましょう。遠くを見て、姿勢を整えてから続けてください。';this.overlay.prepend(el);}
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-town-cell]').forEach(b=>b.addEventListener('click',()=>{const [x,y]=b.dataset.townCell!.split(',').map(Number);this.townX=x;this.townY=y;this.updateTown();}));
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-town-move]').forEach(b=>b.addEventListener('click',()=>{const [x,y]=b.dataset.townMove!.split(',').map(Number);this.moveTown(x,y);}));
+    this.overlay.querySelector('#town-enter')?.addEventListener('click',()=>this.enterTownPlace());
+    if(this.lobbyTab==='town')this.updateTown();
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-lobby-tab]').forEach(b=>b.addEventListener('click',()=>{this.lobbyTab=b.dataset.lobbyTab!;this.render();}));
     this.overlay.querySelector<HTMLDetailsElement>('#lobby-extras')?.addEventListener('toggle',e=>{this.lobbyExtrasOpen=(e.currentTarget as HTMLDetailsElement).open;});
     this.overlay.querySelector<HTMLDetailsElement>('#lobby-gifts')?.addEventListener('toggle',e=>{this.giftOpen=(e.currentTarget as HTMLDetailsElement).open;});
@@ -892,19 +934,7 @@ export class TypingWorldApp {
     this.overlay.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((btn) => {
       btn.addEventListener('click', () => {
         soundManager.playSfx('btn_click');
-        const id = btn.dataset.modeId;
-        if(id==='QUICK_FOCUS'||id==='QUICK_EXAM'){this.openTrainingDojo();this.startTrainingRun(id==='QUICK_FOCUS'?'FOCUS':'EXAM');}
-        else if(id==='QUICK_PARTY')this.openPartyEvents('party');
-        else if (id === 'TRAINING') this.openTrainingDojo();
-        else if (id === 'PARTY') this.openGameCenter(null);
-        else if (id === 'BATTLE') this.openGameCenter('BATTLE');
-        else if (id === 'RANKING') this.openOnlineMode('ranking');
-        else if (id === 'FRIENDS') this.openOnlineMode('rooms');
-        else if (id === 'ADVENTURE') this.openWorldMode('adventure');
-        else if (id === 'LIFE') this.openWorldMode('life');
-        else if (id === 'COLLECTION') this.openWorldMode('collection');
-        else if (id === 'QUESTS') this.openWorldMode('quests');
-        else if (id === 'WORLD') this.openPartyEvents('events');
+        this.openLobbyMode(btn.dataset.modeId);
       });
     });
   }
@@ -942,7 +972,7 @@ export class TypingWorldApp {
             }<span class="romaji-todo">${escapeHtml(restRomaji)}</span>
           </div>
           <div class="romaji-hint">
-            英数モード（半角英字）で入力してください！（ESCで中断 ／ タブレットは下をタップ）
+            英数モード（半角英字・-）で入力してください！（ESCで中断 ／ タブレットは下をタップ）
           </div>
           <input id="mobile-typing-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
           <div style="margin-top:10px; display:flex; justify-content:center; gap:8px;">

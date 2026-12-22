@@ -510,7 +510,7 @@ export class GameCenterController {
     }
 
     if (e.key.length !== 1) return;
-    if (!/^[a-zA-Z]$/.test(e.key)) return;
+    if (!/^[a-zA-Z-]$/.test(e.key)) return;
 
     e.preventDefault();
     this.processTypingChar(e.key.toLowerCase());
@@ -1324,14 +1324,14 @@ export class GameCenterController {
           <button class="rpg-btn rpg-btn-secondary" id="gc-btn-skip" style="min-height:34px; font-size:12px;">⏭ スキップ</button>
           <button class="rpg-btn rpg-btn-danger" id="gc-btn-abort" style="min-height:34px; font-size:12px;">中断する</button>
         </div>
-        <div class="romaji-hint">英数モード（半角英字）のみ</div><input id="gc-mobile-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+        <div class="romaji-hint">英数モード（半角英字・-）のみ</div><input id="gc-mobile-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
       </div>
     `;
   }
 
   private renderMobileControlsRow(extraTip = ''): string {
     return `
-      <div class="romaji-hint">英数モード（半角英字）のみ</div><input id="gc-mobile-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+      <div class="romaji-hint">英数モード（半角英字・-）のみ</div><input id="gc-mobile-input" class="sr-only-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
       <div style="margin-top:8px; display:flex; justify-content:center; align-items:center; gap:8px; flex-wrap:wrap;">
         ${extraTip ? `<span style="font-size:11px; color:#94a3b8;">${escapeHtml(extraTip)}</span>` : ''}
         <button class="rpg-btn rpg-btn-secondary" id="gc-btn-focus" style="min-height:32px; padding:4px 10px; font-size:12px;">⌨ 入力フォーカス</button>

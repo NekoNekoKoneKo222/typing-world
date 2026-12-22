@@ -95,7 +95,7 @@ export interface KanaToken {
  */
 export function tokenizeReading(reading: string): KanaToken[] {
   const tokens: KanaToken[] = [];
-  const chars = Array.from(reading);
+  const chars = Array.from(reading.replace(/[ァ-ヶ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0x60)));
   let i = 0;
 
   while (i < chars.length) {
@@ -173,14 +173,14 @@ export function tokenizeReading(reading: string): KanaToken[] {
   return tokens;
 }
 
-// Gameplay uses only ASCII letters. Punctuation and spaces are display-only;
-// a prolonged vowel mark is typed as the preceding vowel (e.g. コーヒー -> koohii).
+// Gameplay uses ASCII letters and a hyphen for Japanese long vowels.
+// Other punctuation and spaces are display-only. Both ko-hi- and koohii are valid.
 export function tokenizeGameReading(reading:string):KanaToken[]{
   const result:KanaToken[]=[];
   for(const token of tokenizeReading(reading)){
     if(token.kana==='ー'){
       const prev=result[result.length-1];const vowels=[...new Set((prev?.options??[]).map(x=>x.match(/[aeiou]$/)?.[0]).filter((x):x is string=>!!x))];
-      if(vowels.length)result.push({kana:token.kana,options:vowels});
+      result.push({kana:token.kana,options:['-',...vowels]});
       continue;
     }
     const options=token.options.filter(x=>/^[a-z]+$/.test(x));if(options.length)result.push({...token,options});

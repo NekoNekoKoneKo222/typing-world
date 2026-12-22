@@ -1022,6 +1022,7 @@ export class WorldCanvasRenderer {
     speed = 3.8,
   ): void {
     if(this.equippedPet==='pet_nuko'){const img=this.nukoImage;if(img?.complete&&img.naturalWidth){const size=24*scale;ctx.drawImage(img,Math.round(x-size/2),Math.round(baseY-size+2),size,size);}return;}
+    if(this.equippedPet==='pet_ember'||this.equippedPet==='pet_arcade'){const px=Math.round(x),py=Math.round(baseY-10);ctx.fillStyle=this.equippedPet==='pet_ember'?'#fb923c':'#a78bfa';ctx.fillRect(px-6,py,12,9);ctx.fillRect(px-3,py-3,6,3);ctx.fillStyle='#fff4cf';ctx.fillRect(px-1,py-4,2,3);ctx.fillStyle='#26303a';ctx.fillRect(px-3,py+3,2,2);ctx.fillRect(px+2,py+3,2,2);return;}
     if(this.equippedPet==='pet_cat'){this.drawCat(ctx,x,baseY,false);return;}
     if(['pet_mochi','pet_typebot','pet_data_cat'].includes(this.equippedPet)){const px=Math.round(x),py=Math.round(baseY-10);ctx.fillStyle=this.equippedPet==='pet_mochi'?'#e0ded5':this.equippedPet==='pet_typebot'?'#80bdc0':'#293e36';ctx.fillRect(px-6,py,12,9);ctx.fillRect(px-5,py-3,3,3);ctx.fillRect(px+2,py-3,3,3);ctx.fillStyle=this.equippedPet==='pet_data_cat'?'#80bd9b':'#26303a';ctx.fillRect(px-3,py+3,2,2);ctx.fillRect(px+2,py+3,2,2);return;}
     const hopCycle = (this.elapsed * speed) % Math.PI;

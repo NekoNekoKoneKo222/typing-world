@@ -1,3 +1,4 @@
+import { BATTLE_NORMAL_WORDS, BATTLE_HEAVY_SENTENCES, BATTLE_DEFENSE_WORDS } from '../../../shared/constants/gameCenterData.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { petLevel, petAffinity } from '../../../shared/constants/evolution.js';
 import { setTypingSpans } from '../services/typingHud.js';
@@ -41,6 +42,55 @@ export class WorldModesController {
   // Active typing encounter (used by both Adventure battle & Life activity)
   private activeTypingKind: 'adventure' | 'life' | null = null;
   private advIsBoss = false;
+  private advHeroHp=100;
+  private advNextAttack=0;
+  private advGuard=false;
+  private advEnergy=0;
+  private advHeals=2;
+  private advStyle:'normal'|'heavy'|'guard'|'heal'|'ultimate'='normal';
+  private advTimer:number|undefined;
+  private advFeedback='';
+  private activePrompt:{display:string;reading:string}|null=null;
+  private generation=0;
+  private stopAdventureTimer(){if(this.advTimer!==undefined){window.clearInterval(this.advTimer);this.advTimer=undefined;}}
+  private pickAdventurePrompt(){
+    const pool=this.advStyle==='heavy'||this.advStyle==='ultimate'?BATTLE_HEAVY_SENTENCES:this.advStyle==='guard'?BATTLE_DEFENSE_WORDS:this.advStyle==='heal'?[{display:'かいふくまほう',reading:'かいふくまほう'},{display:'いのちのひかり',reading:'いのちのひかり'}]:BATTLE_NORMAL_WORDS;
+    this.activePrompt=pool[Math.floor(Math.random()*pool.length)];
+    this.fsm=new RomajiTypingFSM(this.activePrompt.reading);
+  }
+  private chooseAdventureStyle(style:typeof this.advStyle){
+    if(this.activeTypingKind!=='adventure'||style===this.advStyle)return;
+    if(style==='heal'&&this.advHeals<=0||style==='ultimate'&&this.advEnergy<4||style==='guard'&&this.advGuard)return;
+    this.advStyle=style;this.pickAdventurePrompt();this.advFeedback='技を選択しました';this.updateTypingDom();this.updateAdventureHud();
+    this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();
+  }
+  private updateAdventureHud(){
+    if(this.activeTypingKind!=='adventure')return;
+    const remaining=Math.max(0,this.advNextAttack-Date.now());
+    const warn=remaining<3500;
+    const hp=this.overlay.querySelector('#adv-hero-hp');if(hp)hp.textContent='HP '+this.advHeroHp+'/100';
+    const enemy=this.overlay.querySelector('#adv-enemy-hp');if(enemy)enemy.textContent='敵HP '+this.advEnemyHp+'/'+this.advEnemyMaxHp;
+    const heroBar=this.overlay.querySelector<HTMLElement>('#adv-hero-bar');if(heroBar)heroBar.style.width=this.advHeroHp+'%';
+    const enemyBar=this.overlay.querySelector<HTMLElement>('#adv-enemy-bar');if(enemyBar)enemyBar.style.width=100*this.advEnemyHp/this.advEnemyMaxHp+'%';
+    const txt=this.overlay.querySelector('#adv-warning');if(txt){txt.textContent=(warn?'⚠ 敵の攻撃が迫る！ ':'次の攻撃まで ')+(remaining/1000).toFixed(1)+'秒 • '+(this.advGuard?'防御準備完了':this.advFeedback);}
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>{const style=b.dataset.advStyle;b.classList.toggle('selected',style===this.advStyle);b.disabled=style==='heal'&&this.advHeals===0||style==='ultimate'&&this.advEnergy<4||style==='guard'&&this.advGuard;if(style==='heal')b.textContent='🌿 回復 ('+this.advHeals+')';if(style==='ultimate')b.textContent='✨ 必殺 '+this.advEnergy+'/4';});
+    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:this.advEnemyHp/this.advEnemyMaxHp,heroHpPct:this.advHeroHp/100,phase:warn?'defense':'normal',guarding:this.advGuard,monsterWindupPct:warn?1-remaining/3500:0});
+  }
+  private tickAdventure(){
+    if(this.activeTypingKind!=='adventure'){this.stopAdventureTimer();return;}
+    const now=Date.now();if(now-this.startMs>=150000){this.failAdventure('時間切れ！');return;}
+    if(now>=this.advNextAttack){
+      const damage=this.advGuard?0:(this.advIsBoss?22:15)+Math.floor(this.selectedArea.recommendedLevel/4);
+      this.advHeroHp=Math.max(0,this.advHeroHp-damage);
+      this.advFeedback=this.advGuard?'防御成功！':'敵から '+damage+' ダメージ';
+      this.advGuard=false;this.advNextAttack=now+(this.advIsBoss?11000:14000);
+      if(damage)this.canvas.triggerHeroHit('-'+damage);
+      if(this.advHeroHp<=0){this.failAdventure('敗北… 技と防御を使い分けて再挑戦！');return;}
+    }
+    this.updateAdventureHud();
+  }
+  private failAdventure(message:string){this.stopAdventureTimer();this.activeTypingKind=null;this.activePrompt=null;this.errorMsg=message;this.canvas.setMode('town');this.render();}
+
   private advEnemyHp = 100;
   private advEnemyMaxHp = 100;
   private lifeActivity: Exclude<LifeActivityId, 'BUILDING'> = 'FARMING';
@@ -64,7 +114,7 @@ export class WorldModesController {
   }
 
   public open(subView: WorldSubView): void {
-    this.subView = subView;
+    this.generation++;this.stopAdventureTimer();this.subView = subView;
     this.activeTypingKind = null;
     this.statusMsg = '';
     this.errorMsg = '';
@@ -73,7 +123,7 @@ export class WorldModesController {
   }
 
   public dispose(): void {
-    this.activeTypingKind = null;
+    this.generation++;this.stopAdventureTimer();this.activeTypingKind = null;
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
@@ -81,12 +131,15 @@ export class WorldModesController {
     if (!this.activeTypingKind || !this.fsm) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') {
-      this.activeTypingKind = null;
+      this.dispose();
       this.canvas.setMode('town');
       this.render();
       return;
     }
-    if (e.key.length !== 1 || !/^[a-zA-Z]$/.test(e.key)) return;
+    if(e.key==='Tab'&&this.activeTypingKind==='adventure'){
+      e.preventDefault();const styles=['normal','heavy','guard','heal','ultimate'] as const;for(let i=1;i<=styles.length;i++){const candidate=styles[(styles.indexOf(this.advStyle)+i)%styles.length];if(candidate==='heal'&&this.advHeals===0||candidate==='ultimate'&&this.advEnergy<4||candidate==='guard'&&this.advGuard)continue;this.chooseAdventureStyle(candidate);break;}return;
+    }
+    if (e.key.length !== 1 || !/^[a-zA-Z-]$/.test(e.key)) return;
     e.preventDefault();
     this.processChar(e.key.toLowerCase());
   }
@@ -101,29 +154,17 @@ export class WorldModesController {
       this.canvas.triggerTypingHit(this.combo);
       soundManager.playSfx(this.combo % 10 === 0 ? 'combo_up' : 'key_ok');
 
-      if (this.activeTypingKind === 'adventure') {
-        this.advEnemyHp = Math.max(0, this.advEnemyHp - 7);
-        this.canvas.setBattleState({
-          monsterId: this.selectedArea.bossSpriteId,
-          monsterHpPct: this.advEnemyHp / Math.max(1, this.advEnemyMaxHp),
-          heroHpPct: 1,
-          phase: 'normal',
-          guarding: false,
-          monsterWindupPct: 0,
-        });
-      }
-
-      if (outcome.wordCompleted) {
-        this.promptIdx += 1;
-        soundManager.playSfx('word_clear');
-        if (this.activeTypingKind === 'adventure') {
-          const dmg = this.advIsBoss ? 48 : 38;
-          this.advEnemyHp = Math.max(0, this.advEnemyHp - dmg);
-          this.canvas.triggerBattleDamage(dmg);
-          if (this.advEnemyHp <= 0 || this.promptIdx >= this.targetWords) {
-            void this.finishTypingEncounter();
-            return;
-          }
+      if(outcome.wordCompleted){
+        this.promptIdx++;
+        if(this.activeTypingKind==='adventure'){
+          const style=this.advStyle;let dmg=0;
+          if(style==='normal')dmg=32;else if(style==='heavy')dmg=105;
+          else if(style==='guard'){this.advGuard=true;this.advFeedback='次の攻撃を完全防御！';}
+          else if(style==='heal'){this.advHeroHp=Math.min(100,this.advHeroHp+35);this.advHeals--;this.advFeedback='HP回復！';}
+          else if(style==='ultimate'){dmg=180;this.advEnergy=0;}
+          if(style!=='ultimate')this.advEnergy=Math.min(4,this.advEnergy+1);
+          if(dmg){dmg=Math.round(dmg*Math.min(1.5,1+this.combo/100));this.advEnemyHp=Math.max(0,this.advEnemyHp-dmg);this.advFeedback=dmg+' ダメージ！';this.canvas.triggerBattleDamage(dmg);if(this.advEnemyHp===0){void this.finishTypingEncounter();return;}}
+          this.advStyle='normal';this.pickAdventurePrompt();this.updateAdventureHud();this.updateTypingDom();return;
         } else {
           this.canvas.triggerWordClear('GET!');
           if (this.promptIdx >= this.targetWords) {
@@ -147,7 +188,7 @@ export class WorldModesController {
   private startAdventureBattle(area: WorldAreaConfig, isBoss: boolean): void {
     this.selectedArea = area;
     this.activeTypingKind = 'adventure';
-    this.advIsBoss = isBoss;
+    this.stopAdventureTimer();this.generation++;this.advIsBoss = isBoss;this.advHeroHp=100;this.advGuard=false;this.advEnergy=0;this.advHeals=2;this.advStyle='normal';this.advFeedback='敵の攻撃に注意！';this.errorMsg='';
     this.advEnemyMaxHp = isBoss ? area.bossHp : area.monsterHp;
     this.advEnemyHp = this.advEnemyMaxHp;
     this.prompts = [...area.prompts, ...apiClient.getQuestions(isBoss?'SENTENCE':'WORD', {}).slice(0, 12)].sort(() => Math.random() - 0.5);
@@ -157,7 +198,7 @@ export class WorldModesController {
     this.missKeys = 0;
     this.combo = 0;
     this.startMs = Date.now();
-    this.fsm = new RomajiTypingFSM(this.prompts[0].reading);
+    this.pickAdventurePrompt();this.advNextAttack=Date.now()+14000;this.advTimer=window.setInterval(()=>this.tickAdventure(),150);
 
     this.canvas.setMode('battle');
     this.canvas.setBattleState({
@@ -174,7 +215,7 @@ export class WorldModesController {
   }
 
   private startLifeActivity(activity: Exclude<LifeActivityId, 'BUILDING'>): void {
-    this.activeTypingKind = 'life';
+    this.stopAdventureTimer();this.generation++;this.activePrompt=null;this.activeTypingKind = 'life';
     this.lifeActivity = activity;
     this.prompts = [...LIFE_TYPING_PROMPTS[activity]].sort(() => Math.random() - 0.5);
     this.promptIdx = 0;
@@ -192,7 +233,7 @@ export class WorldModesController {
   }
 
   private async finishTypingEncounter(): Promise<void> {
-    const kind = this.activeTypingKind;
+    const kind = this.activeTypingKind;const generation=this.generation;this.stopAdventureTimer();
     this.activeTypingKind = null;
     const mins = Math.max(1 / 60, (Date.now() - this.startMs) / 60_000);
     const cpm = Math.round(this.correctKeys / mins);
@@ -200,24 +241,27 @@ export class WorldModesController {
     const acc = Number(((this.correctKeys / total) * 100).toFixed(1));
 
     const cinematic=kind?this.canvas.playClearCinematic(kind==='adventure'?'VICTORY!':'CLEAR!'):Promise.resolve();
-    if (kind === 'adventure') {
+    try{if (kind === 'adventure') {
       const res = await apiClient.completeAdventureEncounter(
         this.selectedArea.id,
         this.advIsBoss,
         cpm,
         acc,
       );
+      if(this.generation!==generation)return;
       const mat = MATERIAL_META[res.materialId];
       this.statusMsg = `🎉 ${this.advIsBoss ? this.selectedArea.bossName : this.selectedArea.monsterName}を討伐！ +${res.exp}EXP / +${res.coins}🪙 / ${mat.icon}${mat.nameJa}×${res.materialQty}`;
       if (res.leveledUp) soundManager.playSfx('level_up');
     } else if (kind === 'life') {
       const res = await apiClient.completeLifeActivity(this.lifeActivity, this.promptIdx, cpm);
+      if(this.generation!==generation)return;
       const mat = MATERIAL_META[res.gainedMaterial];
       this.statusMsg = `✨ 作業完了！ +${res.exp}EXP / +${res.coins}🪙 / ${mat.icon}${mat.nameJa}×${res.gainedQty} を獲得！`;
       if (res.leveledUp) soundManager.playSfx('level_up');
     }
 
-    await cinematic;
+    }catch(err){if(this.generation!==generation)return;this.errorMsg=err instanceof Error?err.message:'保存に失敗しました。';}
+    await cinematic;if(this.generation!==generation)return;
     this.canvas.setMode('town');
     soundManager.playBgm('town');
     await this.cb.onProfileUpdated();
@@ -227,7 +271,7 @@ export class WorldModesController {
   private updateTypingDom(): void {
     if (!this.fsm) return;
     const d = this.fsm.getDisplayState();
-    const p = this.prompts[this.promptIdx % this.prompts.length];
+    const p = this.activeTypingKind==='adventure'&&this.activePrompt?this.activePrompt:this.prompts[this.promptIdx % this.prompts.length];
     const elJp = this.overlay.querySelector('#w-prompt');
     const elK = this.overlay.querySelector('#w-kana');
     const elR = this.overlay.querySelector('#w-romaji');
@@ -295,7 +339,7 @@ export class WorldModesController {
 
   private renderActiveTypingStage(): void {
     const d = this.fsm!.getDisplayState();
-    const p = this.prompts[this.promptIdx % this.prompts.length];
+    const p = this.activeTypingKind==='adventure'&&this.activePrompt?this.activePrompt:this.prompts[this.promptIdx % this.prompts.length];
     const next = d.remainingRomaji.slice(0, 1);
     const rest = d.remainingRomaji.slice(1);
     const title =
@@ -316,6 +360,7 @@ export class WorldModesController {
         </header>
 
         <div class="rpg-panel typing-stage-card interactive" style="margin-top:10px;">
+          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><p id="adv-warning" class="arcade-event"></p><div class="arcade-skills"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替（入力中の単語はリセット）</div>`:''}
           <div class="prompt-display-jp" id="w-prompt">${escapeHtml(p.display)}</div>
           <div class="prompt-kana" id="w-kana">
             <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>
@@ -323,17 +368,19 @@ export class WorldModesController {
           <div class="romaji-box" id="w-romaji">
             <span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''}<span class="romaji-todo">${escapeHtml(rest)}</span>
           </div>
-          <div class="romaji-hint">英数モード（半角英字）で入力してクリアしよう！（ESCで中断）</div>
+          <div class="romaji-hint">英数モード（半角英字・-）で入力してクリアしよう！（ESCで中断）</div>
           <input id="world-mobile-input" class="sr-only-input" type="text" autocomplete="off" />
         </div>
       </div>
     `;
 
     this.overlay.querySelector('#btn-w-abort')?.addEventListener('click', () => {
-      this.activeTypingKind = null;
+      this.dispose();
       this.canvas.setMode('town');
       this.render();
     });
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>b.addEventListener('click',()=>this.chooseAdventureStyle(b.dataset.advStyle as typeof this.advStyle)));
+    this.updateAdventureHud();
     const inp = this.overlay.querySelector<HTMLInputElement>('#world-mobile-input');
     bindTypingInput(inp,ch=>this.processChar(ch));
   }
@@ -459,7 +506,7 @@ export class WorldModesController {
               )
               .join('')}
           </div>
-          <span style="font-size:11px; color:#4ade80;">※すべて見た目専用（能力差・課金優位なし）</span>
+          <span style="font-size:11px;color:#4ade80;">ボス ${prog.defeatedBosses.length}/8 · 爆弾 ${prog.bombWins??0}勝 · カオス ${prog.chaosWins??0}勝 · 参加 ${prog.arcadeMatches??0}回</span>
         </div>
 
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:10px;">

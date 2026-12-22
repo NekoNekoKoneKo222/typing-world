@@ -1,3 +1,6 @@
+import {RomajiTypingFSM} from '../../shared/typing/romajiEngine.js';
+import {isArcade,initArcade,advanceArcade,arcadeWord,arcadeAction,arcadeLeave} from './games/arcade.js';
+import type {ArcadeAction} from '../../shared/types/index.js';
 import { unlockEvolution } from '../../shared/constants/evolution.js';
 import { examRank, EXAM_SECONDS } from '../../shared/constants/academy.js';
 import { LEARNING_QUESTIONS, selectLearningQuestions, isJapaneseQuestion } from '../../shared/constants/learningQuestions.js';
@@ -707,7 +710,7 @@ export class GameService {
   ): OnlineRoomInfo {
     const user = this.getActiveUser();
     if (!user) throw new Error('ログインが必要です。');
-    if(!['VERSUS_RACE','COOP_BOSS','PARTY_BOMB'].includes(playMode))throw Error('不明な対戦モード');
+    if(!['VERSUS_RACE','COOP_BOSS','PARTY_BOMB','CHAOS_RACE'].includes(playMode))throw Error('不明な対戦モード');
     let code=randomUUID().replace(/-/g,'').slice(0,8).toUpperCase();
     while([...this.rooms.values()].some(r=>r.roomCode===code))code=randomUUID().replace(/-/g,'').slice(0,8).toUpperCase();
     const clampedMax = Math.max(2, Math.min(8, maxPlayers));
@@ -776,7 +779,7 @@ export class GameService {
     if (room.participants.length >= room.maxPlayers) {
       throw new Error(`最大人数（${room.maxPlayers}名）に達しています。`);
     }
-    const existingNames = new Set(room.participants.map((p) => p.displayName));
+    const existingNames = new Set(room.participants.map((p) => p.displayName.replace('(BOT)','')));
     const botName =
       BOT_NAMES.find((n) => !existingNames.has(n)) || `ボット${room.participants.length + 1}`;
     const bot: RoomParticipant = {
@@ -795,6 +798,14 @@ export class GameService {
     return room;
   }
 
+  public removeBotFromRoom(id:string,botId:string):OnlineRoomInfo{
+    const r=this.roomInfo(id);if(r.hostId!==this.activeUserId||r.status==='PLAYING')throw Error('ホストのみ待機中に変更できます。');
+    r.participants=r.participants.filter(p=>!p.isBot||p.id!==botId);return r;
+  }
+  public setRoomBotFill(id:string,enabled:boolean):OnlineRoomInfo{
+    const r=this.roomInfo(id);if(r.hostId!==this.activeUserId||r.status==='PLAYING'||typeof enabled!=='boolean')throw Error('ホストのみ待機中に変更できます。');
+    r.botFill=enabled;return r;
+  }
   public getFriends(): FriendEntry[] {
     const user = this.getActiveUser();
     if (!user) return [];
@@ -862,9 +873,10 @@ export class GameService {
     const area = WORLD_AREAS.find((a) => a.id === areaId); if(!area) throw new Error('不明なエリア');
     const prog = this.getWorldProgress();
 
+    const firstBoss=isBoss&&!prog.defeatedBosses.includes(areaId);
     const mult = isBoss ? 1.6 : 1.0;
-    const coins = Math.round(area.rewardCoins * mult);
-    const exp = Math.round(area.rewardExp * mult);
+    const coins = Math.round(area.rewardCoins * mult)+(firstBoss?75:0);
+    const exp = Math.round(area.rewardExp * mult)+(firstBoss?100:0);
     const materialQty = isBoss ? 3 : 2;
 
     if (!prog.clearedAreas.includes(areaId)) {
@@ -873,6 +885,11 @@ export class GameService {
     if (isBoss && !prog.defeatedBosses.includes(areaId)) {
       prog.defeatedBosses.push(areaId);
     }
+    const achievements:string[]=[];
+    if(prog.defeatedBosses.length>=1)achievements.push('title_first_boss');
+    if(prog.defeatedBosses.length>=4)achievements.push('pet_ember');
+    if(prog.defeatedBosses.length>=8)achievements.push('title_world_champion');
+    for(const item of achievements)if(!prog.ownedCosmetics.includes(item))prog.ownedCosmetics.push(item);
     prog.life.materials[area.dropMaterial] =
       (prog.life.materials[area.dropMaterial] ?? 0) + materialQty;
 
@@ -1230,25 +1247,55 @@ export class GameService {
   private async persistActiveUser(): Promise<void> { /* persisted atomically by server after RPC */ }
   public roomInfo(id:string): OnlineRoomInfo {
     const room=this.rooms.get(id); if(!room || !room.participants.some(p=>p.id===this.activeUserId)) throw new Error('ルームに参加していません。');
+    if(isArcade(room)&&room.arcade){advanceArcade(room);return room;}
     if(room.status==='PLAYING' && room.matchStartedAt && Date.now()-room.matchStartedAt>=45000){room.status='FINISHED';room.winnerId=[...room.participants].sort((a,b)=>b.progress-a.progress||b.score-a.score)[0]?.id;}
     return room;
   }
-  public leaveRoom(id:string): void { const r=this.roomInfo(id); r.participants=r.participants.filter(p=>p.id!==this.activeUserId); const host=r.participants.find(p=>!p.isBot); if(!host){this.rooms.delete(id);return;} if(r.hostId===this.activeUserId){r.hostId=host.id;host.isHost=true;} }
+  public leaveRoom(id:string): void { const r=this.roomInfo(id); if(isArcade(r))arcadeLeave(r,this.activeUserId!); r.participants=r.participants.filter(p=>p.id!==this.activeUserId); const host=r.participants.find(p=>!p.isBot); if(!host){this.rooms.delete(id);return;} if(r.hostId===this.activeUserId){r.hostId=host.id;host.isHost=true;} }
   public startRoom(id:string): OnlineRoomInfo {
     const r=this.roomInfo(id); if(r.hostId!==this.activeUserId) throw new Error('ホストのみ開始できます。'); if(r.status==='PLAYING') return r;
+    if(isArcade(r)){
+      if(r.participants.length<2){if(r.botFill===false)throw Error('2人以上必要です。BOT補充を有効にするか友達を招待してください。');this.addBotToRoom(id);}
+      const pool=this.getQuestions('WORD',{}).filter(q=>{const len=new RomajiTypingFSM(q.reading).getDisplayState().remainingRomaji.length;return len>=3&&len<=(r.playMode==='PARTY_BOMB'?9:16);});
+      initArcade(r,(pool.length?pool:this.getQuestions('WORD',{})).slice(0,28));return r;
+    }
     const humans=r.participants.filter(p=>!p.isBot);
     if(humans.length>1 && r.playMode!=='VERSUS_RACE') throw new Error('複数人での同時対戦はレースのみ対応しています。');
-    if(humans.length>1)r.participants=humans;else if(r.participants.length<2)this.addBotToRoom(id);
+    if(humans.length>1)r.participants=humans;else if(r.participants.length<2){if(r.botFill===false)throw Error('2人以上必要です。');this.addBotToRoom(id);}
     r.participants.forEach(p=>{p.progress=0;p.score=0;if(!p.isBot)p.cpm=0;});
     r.matchStartedAt=Date.now();r.matchQuestions=this.getQuestions('WORD',{});delete r.winnerId;r.status='PLAYING';return r;
   }
   public updateRoomProgress(id:string,progress:number,score:number,cpm:number): OnlineRoomInfo {
-    const r=this.roomInfo(id);if(r.status!=='PLAYING')return r;
+    const r=this.roomInfo(id);if(isArcade(r))throw Error('専用の入力判定が必要です。');if(r.status!=='PLAYING')return r;
     if(![progress,score,cpm].every(Number.isFinite)||progress<0||progress>100||score<0||score>50000||cpm<0||cpm>1200)throw Error('不正な進行データ');
     const p=r.participants.find(p=>p.id===this.activeUserId)!;const elapsed=Math.max(0,Date.now()-(r.matchStartedAt??Date.now()));
     if(r.playMode==='VERSUS_RACE'&&r.participants.filter(x=>!x.isBot).length>1&&progress===100&&elapsed<3000)throw Error('対戦の進行速度が不正です');
     p.progress=Math.max(p.progress,progress);p.score=Math.max(p.score,score);p.cpm=cpm;
     if(progress===100 && r.participants.filter(p=>!p.isBot).length>1){r.status='FINISHED';r.winnerId=p.id;}return r;
   }
-  public finishRoom(id:string): void {const r=this.roomInfo(id); if(r.hostId===this.activeUserId && r.participants.filter(p=>!p.isBot).length===1)r.status='FINISHED';}
+  public submitArcadeWord(id:string,matchId:string,index:number,typed:string):OnlineRoomInfo {
+    return arcadeWord(this.roomInfo(id),this.activeUserId!,matchId,index,typed);
+  }
+  public useArcadeSkill(id:string,matchId:string,action:ArcadeAction):OnlineRoomInfo {
+    return arcadeAction(this.roomInfo(id),this.activeUserId!,matchId,action);
+  }
+  public async claimArcadeResult(id:string,matchId:string){
+    const r=this.roomInfo(id),p=r.participants.find(p=>p.id===this.activeUserId),a=r.arcade;
+    if(!a||a.matchId!==matchId||!p||r.status!=='FINISHED')throw Error('試合が完了していません。');
+    const s=a.players[p.id];if(!s||s.claimed)throw Error('受取済みです。');
+    const won=r.winnerId===p.id;const played=s.keys>0;
+    const result=played?await this.submitPartyOrEventSession({label:r.playMode,score:Math.min(50000,p.score),cpm:p.cpm,accuracy:100,won,isOnlineRoom:true}):{coins:0,exp:0,eventPoints:0,leveledUp:false};
+    if(played){
+      const prog=this.getWorldProgress();prog.arcadeMatches=(prog.arcadeMatches??0)+1;
+      if(won){prog.arcadeWins=(prog.arcadeWins??0)+1;const key=r.playMode==='PARTY_BOMB'?'bombWins':'chaosWins';prog[key]=(prog[key]??0)+1;}
+      const unlocks:string[]=[];
+      if((prog.bombWins??0)>=3)unlocks.push('title_bomb_master');
+      if((prog.chaosWins??0)>=3)unlocks.push('title_chaos_master');
+      if((prog.arcadeMatches??0)>=10)unlocks.push('pet_arcade');
+      for(const item of unlocks)if(!prog.ownedCosmetics.includes(item))prog.ownedCosmetics.push(item);
+      this.growPet(this.getActiveUser()!,s.keys,0,Math.max(1000,Date.now()-r.matchStartedAt!));
+    }
+    s.claimed=true;return result;
+  }
+  public finishRoom(id:string): void {const r=this.roomInfo(id);if(isArcade(r))throw Error('サーバーが試合を終了します。'); if(r.hostId===this.activeUserId && r.participants.filter(p=>!p.isBot).length===1)r.status='FINISHED';}
 }

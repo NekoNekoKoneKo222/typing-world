@@ -63,7 +63,7 @@ class ApiClient {
   private lastSnapshot=0;
   private refreshTask:Promise<void>|null=null;
   private async call(method:string,args:unknown[]=[]): Promise<any> {
-    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress'].includes(method)})});
+    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill'].includes(method)})});
     let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) {if(payload.code==='MAINTENANCE')window.dispatchEvent(new Event('tw-maintenance'));const err=new Error(payload.error || 'サーバーとの通信に失敗しました。');Object.assign(err,{status:response.status});throw err;}
     if(payload.snapshot){this.data=payload.snapshot;this.lastSnapshot=Date.now();}
     
@@ -131,6 +131,11 @@ class ApiClient {
   async addFriendByCode(...args:Parameters<GameService['addFriendByCode']>):Promise<Awaited<ReturnType<GameService['addFriendByCode']>>> {return this.call('addFriendByCode',args);}
   async roomInfo(...args:Parameters<GameService['roomInfo']>):Promise<Awaited<ReturnType<GameService['roomInfo']>>> {return this.call('roomInfo',args);}
   async leaveRoom(...args:Parameters<GameService['leaveRoom']>):Promise<Awaited<ReturnType<GameService['leaveRoom']>>> {return this.call('leaveRoom',args);}
+  async removeBotFromRoom(...args:Parameters<GameService['removeBotFromRoom']>):Promise<Awaited<ReturnType<GameService['removeBotFromRoom']>>>{return this.call('removeBotFromRoom',args);}
+  async setRoomBotFill(...args:Parameters<GameService['setRoomBotFill']>):Promise<Awaited<ReturnType<GameService['setRoomBotFill']>>>{return this.call('setRoomBotFill',args);}
+  async submitArcadeWord(...args:Parameters<GameService['submitArcadeWord']>):Promise<Awaited<ReturnType<GameService['submitArcadeWord']>>>{return this.call('submitArcadeWord',args);}
+  async useArcadeSkill(...args:Parameters<GameService['useArcadeSkill']>):Promise<Awaited<ReturnType<GameService['useArcadeSkill']>>>{return this.call('useArcadeSkill',args);}
+  async claimArcadeResult(...args:Parameters<GameService['claimArcadeResult']>):Promise<Awaited<ReturnType<GameService['claimArcadeResult']>>>{return this.call('claimArcadeResult',args);}
   async startRoom(...args:Parameters<GameService['startRoom']>):Promise<Awaited<ReturnType<GameService['startRoom']>>> {return this.call('startRoom',args);}
   async updateRoomProgress(...args:Parameters<GameService['updateRoomProgress']>):Promise<Awaited<ReturnType<GameService['updateRoomProgress']>>> {return this.call('updateRoomProgress',args);}
   async finishRoom(...args:Parameters<GameService['finishRoom']>):Promise<Awaited<ReturnType<GameService['finishRoom']>>> {return this.call('finishRoom',args);}

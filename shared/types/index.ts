@@ -290,7 +290,7 @@ export interface GameModeMeta {
 }
 
 // ==================== PHASE 3: ONLINE ROOMS & FRIENDS ====================
-export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB';
+export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE';
 
 export interface RoomParticipant {
   id: string;
@@ -305,6 +305,16 @@ export interface RoomParticipant {
   avatarSkin: string;
 }
 
+export type ArcadeAction = 'boost' | 'jam' | 'shield';
+export interface ArcadePlayer {
+  wordIndex: number; keys: number; charge: number; shield: boolean; eliminated: boolean;
+  lastWordAt: number; claimed: boolean;
+}
+export interface ArcadeState {
+  matchId: string; endsAt: number; serverNow: number;
+  holderId?: string; fuseEndsAt?: number; event: string;
+  players: Record<string, ArcadePlayer>;
+}
 export interface OnlineRoomInfo {
   id: string;
   roomCode: string;
@@ -315,6 +325,8 @@ export interface OnlineRoomInfo {
   status: 'WAITING' | 'PLAYING' | 'FINISHED';
   hostId: string;
   participants: RoomParticipant[];
+  botFill?: boolean;
+  arcade?: ArcadeState;
   matchStartedAt?: number;
   matchQuestions?: TypingQuestion[];
   winnerId?: string;
@@ -413,6 +425,7 @@ export interface CosmeticItem {
 
 export interface GiftNotice {id:string;itemId:string;from:string;at:string;read:boolean}
 export interface PlayerWorldProgress {
+  arcadeMatches?:number;arcadeWins?:number;bombWins?:number;chaosWins?:number;
   gifts?:GiftNotice[];
   petExp?:Record<string,number>;
   favoritePets?:string[];

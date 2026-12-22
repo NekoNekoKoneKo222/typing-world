@@ -36,7 +36,7 @@ test('auth, registration, roles, race, saving and restart',async()=>{try{
  assert.equal((await rpc('setMaintenance',[true,'テストメンテ'],a.result.token)).status,400);
  assert.equal((await rpc('setMaintenance',[true,'テストメンテ'],token)).status,200);
  const state=await fetch(base+'/api/maintenance');assert.equal(state.headers.get('cache-control'),'no-store');assert.deepEqual(await state.json(),{enabled:true,message:'テストメンテ',reloadRevision:'initial'});
- for(const method of ['submitTrainingSession','submitGameCenterSession','submitPartyOrEventSession','completeAdventureEncounter','completeLifeActivity','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress','roomInfo','claimQuest','buyOrEquipCosmetic','upgradeTownBuilding','favoritePet']){
+ for(const method of ['submitTrainingSession','submitGameCenterSession','submitPartyOrEventSession','completeAdventureEncounter','completeLifeActivity','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress','roomInfo','claimQuest','buyOrEquipCosmetic','upgradeTownBuilding','favoritePet','submitArcadeWord','useArcadeSkill','claimArcadeResult','removeBotFromRoom','setRoomBotFill']){
    const blocked=await rpc(method,[],a.result.token);assert.equal(blocked.status,503,method);assert.equal(blocked.code,'MAINTENANCE');
  }
  assert.equal((await rpc('createOnlineRoom',[],token)).status,503);
@@ -51,4 +51,24 @@ test('auth, registration, roles, race, saving and restart',async()=>{try{
  assert.equal((await rpc('createOnlineRoom',['解除後ルーム','VERSUS_RACE',true,8],a.result.token)).status,200);
  const raw=await readFile(env.LOCAL_DATA_FILE,'utf8');assert.ok(!raw.includes(a.result.generatedPassword));assert.ok(!raw.includes(password));assert.ok(raw.includes('scrypt:'));
  await stop();await start();assert.equal((await cookieRpc('snapshot')).status,200);const back=await rpc('login',[a.result.accountCode,a.result.generatedPassword]);assert.equal(back.status,200);assert.equal(back.snapshot.user.stats.bestCpm,80);assert.equal(back.snapshot.user.stats.recentSessions[0].accuracy,95.2);assert.equal(back.snapshot.rankings['GLOBAL:CPM'][0].displayName,'プレイヤー甲');
+ const bomb=await rpc('createOnlineRoom',['爆弾テスト','PARTY_BOMB',true,8],a.result.token);assert.equal(bomb.status,200);
+ assert.equal((await rpc('setRoomBotFill',[bomb.result.id,false],a.result.token)).result.botFill,false);
+ assert.equal((await rpc('startRoom',[bomb.result.id],a.result.token)).status,400);
+ assert.equal((await rpc('joinOnlineRoomByCode',[bomb.result.roomCode],b.result.token)).status,200);
+ const game=await rpc('startRoom',[bomb.result.id],a.result.token);assert.equal(game.status,200);assert.ok(game.result.arcade.matchId);
+ const mid=game.result.arcade.matchId;assert.equal((await rpc('updateRoomProgress',[bomb.result.id,100,500,200],a.result.token)).status,400);
+ assert.equal((await rpc('claimArcadeResult',[bomb.result.id,mid],a.result.token)).status,400);
+ const {RomajiTypingFSM}=await import('../server-build/shared/typing/romajiEngine.js');
+ const typed=new RomajiTypingFSM(game.result.matchQuestions[0].reading).getDisplayState().remainingRomaji;
+ await new Promise(r=>setTimeout(r,typed.length*50+120));
+ const word=await rpc('submitArcadeWord',[bomb.result.id,mid,0,typed],a.result.token);assert.equal(word.status,200);assert.equal(word.result.arcade.players[a.result.profile.userId].wordIndex,1);
+ assert.equal((await rpc('leaveRoom',[bomb.result.id],b.result.token)).status,200);
+ const claim=await rpc('claimArcadeResult',[bomb.result.id,mid],a.result.token);assert.equal(claim.status,200);assert.ok(claim.result.coins>0);
+ assert.equal((await rpc('claimArcadeResult',[bomb.result.id,mid],a.result.token)).status,400);
+ const chaos=await rpc('createOnlineRoom',['カオス','CHAOS_RACE',false,8],b.result.token);assert.equal(chaos.status,200);
+ const bot=await rpc('addBotToRoom',[chaos.result.id],b.result.token);assert.equal(bot.status,200);
+ const botId=bot.result.participants.find(p=>p.isBot).id;
+ assert.equal((await rpc('removeBotFromRoom',[chaos.result.id,botId],b.result.token)).result.participants.length,1);
+ assert.equal((await rpc('startRoom',[chaos.result.id],b.result.token)).result.participants.length,2);
+
  }finally{await stop();await rm(dir,{recursive:true,force:true});}});

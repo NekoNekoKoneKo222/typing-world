@@ -297,6 +297,12 @@ export const LIFE_TYPING_PROMPTS: Record<
 };
 
 export const COSMETIC_CATALOG: CosmeticItem[] = [
+  {id:'title_first_boss',category:'TITLE',nameJa:'はじめての討伐者',description:'冒険ボスを1体討伐',priceCoins:0,glyph:'⚔',accentColor:'#e8bd72',giftOnly:true},
+  {id:'title_world_champion',category:'TITLE',nameJa:'八世界の英雄',description:'8つのエリアのボスを全討伐',priceCoins:0,glyph:'👑',accentColor:'#f4d35e',giftOnly:true},
+  {id:'pet_ember',category:'PET',nameJa:'エンバー',description:'異なるボスを4体討伐で解放',priceCoins:0,glyph:'🔥',accentColor:'#fb923c',giftOnly:true},
+  {id:'title_bomb_master',category:'TITLE',nameJa:'爆弾マスター',description:'TYPING BOMBで3勝',priceCoins:0,glyph:'💣',accentColor:'#f97316',giftOnly:true},
+  {id:'title_chaos_master',category:'TITLE',nameJa:'混沌のレーサー',description:'CHAOS RACEで3勝',priceCoins:0,glyph:'⚡',accentColor:'#38bdf8',giftOnly:true},
+  {id:'pet_arcade',category:'PET',nameJa:'アーケードビット',description:'新オンラインゲームに10回参加・入力で解放',priceCoins:0,glyph:'🤖',accentColor:'#a78bfa',giftOnly:true},
   {"id":"pet_mochi","category":"PET","nameJa":"もちねこ","description":"ふんわりした白猫","priceCoins":250,"glyph":"猫","accentColor":"#d5d9db","giftOnly":false},
   {"id":"pet_typebot","category":"PET","nameJa":"タイプBOT","description":"検定10級以上で解放","priceCoins":0,"glyph":"BOT","accentColor":"#80bdc0","giftOnly":true},
   {"id":"pet_data_cat","category":"PET","nameJa":"データキャット","description":"累計10万正打で解放","priceCoins":0,"glyph":"DATA","accentColor":"#84b89c","giftOnly":true},
