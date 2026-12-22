@@ -1,4 +1,4 @@
-import { BATTLE_NORMAL_WORDS, BATTLE_HEAVY_SENTENCES, BATTLE_DEFENSE_WORDS } from '../../../shared/constants/gameCenterData.js';
+import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { petLevel, petAffinity } from '../../../shared/constants/evolution.js';
 import { setTypingSpans } from '../services/typingHud.js';
@@ -21,7 +21,7 @@ import { soundManager } from '../audio/soundManager.js';
 import type { WorldCanvasRenderer } from '../canvas/worldCanvas.js';
 import { apiClient } from '../services/apiClient.js';
 
-export type WorldSubView = 'adventure' | 'life' | 'collection' | 'quests';
+export type WorldSubView = 'adventure' | 'life' | 'collection' | 'quests' | 'gear';
 
 export interface WorldModesCallbacks {
   onExitToLobby: () => void;
@@ -41,58 +41,76 @@ export class WorldModesController {
 
   // Active typing encounter (used by both Adventure battle & Life activity)
   private activeTypingKind: 'adventure' | 'life' | null = null;
-  private advIsBoss = false;
-  private advHeroHp=100;
-  private advNextAttack=0;
-  private advGuard=false;
-  private advEnergy=0;
-  private advHeals=2;
-  private advStyle:'normal'|'heavy'|'guard'|'heal'|'ultimate'='normal';
+  private advRun:AdventureState|null=null;
+  private advReceipt:LootReceipt|null=null;
+  private advBusy=false;
+  private advPending:{turn:number;skill:AdventureSkill;typed:string}|null=null;
+  private advRaw='';
+  private advReceivedAt=0;
+  private advStyle:AdventureSkill='normal';
   private advTimer:number|undefined;
-  private advFeedback='';
   private activePrompt:{display:string;reading:string}|null=null;
   private generation=0;
+  private get advEnemyHp(){return this.advRun?.enemyHp??0;}
+  private get advEnemyMaxHp(){return this.advRun?.enemyMaxHp??1;}
+  private get advIsBoss(){return this.advRun?.isBoss??false;}
   private stopAdventureTimer(){if(this.advTimer!==undefined){window.clearInterval(this.advTimer);this.advTimer=undefined;}}
-  private pickAdventurePrompt(){
-    const pool=this.advStyle==='heavy'||this.advStyle==='ultimate'?BATTLE_HEAVY_SENTENCES:this.advStyle==='guard'?BATTLE_DEFENSE_WORDS:this.advStyle==='heal'?[{display:'かいふくまほう',reading:'かいふくまほう'},{display:'いのちのひかり',reading:'いのちのひかり'}]:BATTLE_NORMAL_WORDS;
-    this.activePrompt=pool[Math.floor(Math.random()*pool.length)];
-    this.fsm=new RomajiTypingFSM(this.activePrompt.reading);
-  }
-  private chooseAdventureStyle(style:typeof this.advStyle){
-    if(this.activeTypingKind!=='adventure'||style===this.advStyle)return;
-    if(style==='heal'&&this.advHeals<=0||style==='ultimate'&&this.advEnergy<4||style==='guard'&&this.advGuard)return;
-    this.advStyle=style;this.pickAdventurePrompt();this.advFeedback='技を選択しました';this.updateTypingDom();this.updateAdventureHud();
-    this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();
+  private pickAdventurePrompt(){this.activePrompt=this.advRun!.questions[this.advStyle];this.fsm=new RomajiTypingFSM(this.activePrompt.reading);this.advRaw='';}
+  private canSkill(style:AdventureSkill){const r=this.advRun;return !!r&&!(style==='heal'&&r.heals<=0||style==='ultimate'&&r.energy<4||style==='guard'&&r.guard);}
+  private chooseAdventureStyle(style:AdventureSkill){
+    if(this.advRun?.phase!=='fight'||this.advPending||style===this.advStyle||!this.canSkill(style)||this.advRaw.length)return;
+    this.advStyle=style;this.pickAdventurePrompt();this.updateTypingDom();this.updateAdventureHud();this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();
   }
   private updateAdventureHud(){
-    if(this.activeTypingKind!=='adventure')return;
-    const remaining=Math.max(0,this.advNextAttack-Date.now());
-    const warn=remaining<3500;
-    const hp=this.overlay.querySelector('#adv-hero-hp');if(hp)hp.textContent='HP '+this.advHeroHp+'/100';
-    const enemy=this.overlay.querySelector('#adv-enemy-hp');if(enemy)enemy.textContent='敵HP '+this.advEnemyHp+'/'+this.advEnemyMaxHp;
-    const heroBar=this.overlay.querySelector<HTMLElement>('#adv-hero-bar');if(heroBar)heroBar.style.width=this.advHeroHp+'%';
-    const enemyBar=this.overlay.querySelector<HTMLElement>('#adv-enemy-bar');if(enemyBar)enemyBar.style.width=100*this.advEnemyHp/this.advEnemyMaxHp+'%';
-    const txt=this.overlay.querySelector('#adv-warning');if(txt){txt.textContent=(warn?'⚠ 敵の攻撃が迫る！ ':'次の攻撃まで ')+(remaining/1000).toFixed(1)+'秒 • '+(this.advGuard?'防御準備完了':this.advFeedback);}
-    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>{const style=b.dataset.advStyle;b.classList.toggle('selected',style===this.advStyle);b.disabled=style==='heal'&&this.advHeals===0||style==='ultimate'&&this.advEnergy<4||style==='guard'&&this.advGuard;if(style==='heal')b.textContent='🌿 回復 ('+this.advHeals+')';if(style==='ultimate')b.textContent='✨ 必殺 '+this.advEnergy+'/4';});
-    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:this.advEnemyHp/this.advEnemyMaxHp,heroHpPct:this.advHeroHp/100,phase:warn?'defense':'normal',guarding:this.advGuard,monsterWindupPct:warn?1-remaining/3500:0});
+    const r=this.advRun;if(!r||r.phase!=='fight')return;
+    const now=r.serverNow+Date.now()-this.advReceivedAt,remaining=Math.max(0,r.nextAttackAt-now),warn=remaining<3500;
+    const hp=this.overlay.querySelector('#adv-hero-hp');if(hp)hp.textContent='HP '+r.heroHp+'/'+r.maxHp;
+    const enemy=this.overlay.querySelector('#adv-enemy-hp');if(enemy)enemy.textContent='敵HP '+r.enemyHp+'/'+r.enemyMaxHp;
+    const heroBar=this.overlay.querySelector<HTMLElement>('#adv-hero-bar');if(heroBar)heroBar.style.width=100*r.heroHp/r.maxHp+'%';
+    const enemyBar=this.overlay.querySelector<HTMLElement>('#adv-enemy-bar');if(enemyBar)enemyBar.style.width=100*r.enemyHp/r.enemyMaxHp+'%';
+    const txt=this.overlay.querySelector('#adv-warning');if(txt)txt.textContent=(warn?'⚠ ':'')+'攻撃まで '+(remaining/1000).toFixed(1)+'秒・残り '+Math.ceil(Math.max(0,r.deadline-now)/1000)+'秒・部屋 '+r.room+'/'+r.rooms+'｜'+(this.advPending?'入力確認中…':this.errorMsg||r.message);
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>{const style=b.dataset.advStyle as AdventureSkill;b.classList.toggle('selected',style===this.advStyle);b.disabled=!!this.advPending||!!this.advRaw||!this.canSkill(style);if(style==='heal')b.textContent='🌿 回復 ('+r.heals+')';if(style==='ultimate')b.textContent='✨ 必殺 '+r.energy+'/4';});
+    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:r.enemyHp/r.enemyMaxHp,heroHpPct:r.heroHp/r.maxHp,phase:warn?'defense':'normal',guarding:r.guard,monsterWindupPct:warn?1-remaining/3500:0});
   }
-  private tickAdventure(){
-    if(this.activeTypingKind!=='adventure'){this.stopAdventureTimer();return;}
-    const now=Date.now();if(now-this.startMs>=150000){this.failAdventure('時間切れ！');return;}
-    if(now>=this.advNextAttack){
-      const damage=this.advGuard?0:(this.advIsBoss?22:15)+Math.floor(this.selectedArea.recommendedLevel/4);
-      this.advHeroHp=Math.max(0,this.advHeroHp-damage);
-      this.advFeedback=this.advGuard?'防御成功！':'敵から '+damage+' ダメージ';
-      this.advGuard=false;this.advNextAttack=now+(this.advIsBoss?11000:14000);
-      if(damage)this.canvas.triggerHeroHit('-'+damage);
-      if(this.advHeroHp<=0){this.failAdventure('敗北… 技と防御を使い分けて再挑戦！');return;}
+  private applyAdventure(r:AdventureState){
+    const old=this.advRun;this.advRun=r;this.advReceivedAt=Date.now();this.selectedArea=WORLD_AREAS.find(a=>a.id===r.areaId)??this.selectedArea;this.combo=r.combo;
+    if(old&&r.heroHp<old.heroHp)this.canvas.triggerHeroHit('-'+(old.heroHp-r.heroHp));
+    if(old&&r.turn!==old.turn&&r.lastHit)this.canvas.triggerBattleDamage(r.lastHit);
+    if(r.phase==='fight'){
+      const changed=!old||old.phase!=='fight'||old.id!==r.id;
+      if(changed||old.turn!==r.turn){this.advPending=null;this.advStyle='normal';this.pickAdventurePrompt();}
+      this.activeTypingKind='adventure';this.canvas.setMode('battle');
+      if(changed){this.render();this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();}
+      else{this.updateTypingDom();this.updateAdventureHud();}
+    }else if(r.phase==='choice'){
+      this.activeTypingKind='adventure';this.fsm=null;this.advPending=null;
+      if(!old||old.phase!==r.phase||old.room!==r.room)this.render();
+    }else{
+      this.stopAdventureTimer();this.activeTypingKind=null;this.fsm=null;this.advPending=null;this.canvas.setMode('town');
+      if(r.phase==='lost'){this.advRun=null;this.errorMsg=r.message;this.render();}
+      else{this.render();void this.claimVictory();}
     }
-    this.updateAdventureHud();
   }
-  private failAdventure(message:string){this.stopAdventureTimer();this.activeTypingKind=null;this.activePrompt=null;this.errorMsg=message;this.canvas.setMode('town');this.render();}
-
-  private advEnemyHp = 100;
-  private advEnemyMaxHp = 100;
+  private async syncAdventure(){
+    if(this.advBusy||!this.advRun)return;const r=this.advRun,g=this.generation,p=this.advPending;this.advBusy=true;
+    try{const result=p?await apiClient.adventureAction(r.id,p.turn,p.skill,p.typed):await apiClient.adventureInfo(r.id);if(g!==this.generation)return;this.errorMsg='';this.applyAdventure(result);}
+    catch(e){if(g!==this.generation)return;this.errorMsg=e instanceof Error?e.message:'通信エラー';if(p){this.advPending=null;this.pickAdventurePrompt();this.updateTypingDom();}this.updateAdventureHud();}
+    finally{this.advBusy=false;}
+    if(this.advRun?.phase==='won'&&!this.advReceipt)void this.claimVictory();
+  }
+  private async claimVictory(){
+    if(this.advBusy||this.advRun?.phase!=='won'||this.advReceipt)return;const id=this.advRun.id,g=this.generation;this.advBusy=true;
+    try{const receipt=await apiClient.claimAdventureLoot(id);if(g!==this.generation)return;this.advReceipt=receipt;this.statusMsg='討伐成功！ +'+receipt.exp+' EXP / +'+receipt.coins+' コイン';this.errorMsg='';this.advRun=null;await this.cb.onProfileUpdated();}
+    catch(e){if(g===this.generation)this.errorMsg=e instanceof Error?e.message:'受取失敗';}
+    finally{this.advBusy=false;if(g===this.generation)this.render();}
+  }
+  private async chooseRoom(choice:DungeonChoice){
+    if(this.advBusy||this.advRun?.phase!=='choice')return;const r=this.advRun,g=this.generation;this.advBusy=true;
+    try{const next=await apiClient.adventureRoom(r.id,r.room,choice);if(g===this.generation)this.applyAdventure(next);}
+    catch(e){if(g===this.generation){this.errorMsg=e instanceof Error?e.message:'通信エラー';this.render();}}
+    finally{this.advBusy=false;}void this.claimVictory();
+  }
+  private startTimer(){this.stopAdventureTimer();this.advTimer=window.setInterval(()=>{this.updateAdventureHud();void this.syncAdventure();},650);}
   private lifeActivity: Exclude<LifeActivityId, 'BUILDING'> = 'FARMING';
   private prompts: { display: string; reading: string }[] = [];
   private promptIdx = 0;
@@ -114,16 +132,17 @@ export class WorldModesController {
   }
 
   public open(subView: WorldSubView): void {
-    this.generation++;this.stopAdventureTimer();this.subView = subView;
+    this.generation++;this.stopAdventureTimer();this.subView = subView;this.advRun=null;this.advReceipt=null;this.advPending=null;
     this.activeTypingKind = null;
     this.statusMsg = '';
     this.errorMsg = '';
     this.canvas.setMode('town');
     this.render();
+    if(subView==='adventure'){const g=this.generation;void apiClient.getActiveAdventure().then(r=>{if(g!==this.generation||!r||r.phase==='lost'||apiClient.getWorldProgress().loot?.lastReceipt?.runId===r.id)return;this.applyAdventure(r);if(r.phase==='fight'||r.phase==='choice')this.startTimer();}).catch(()=>{});}
   }
 
   public dispose(): void {
-    this.generation++;this.stopAdventureTimer();this.activeTypingKind = null;
+    this.generation++;this.stopAdventureTimer();if(this.advRun&&this.advRun.phase!=='won')void apiClient.abandonAdventure(this.advRun.id).catch(()=>{});this.advRun=null;this.advPending=null;this.activeTypingKind = null;
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
@@ -137,7 +156,7 @@ export class WorldModesController {
       return;
     }
     if(e.key==='Tab'&&this.activeTypingKind==='adventure'){
-      e.preventDefault();const styles=['normal','heavy','guard','heal','ultimate'] as const;for(let i=1;i<=styles.length;i++){const candidate=styles[(styles.indexOf(this.advStyle)+i)%styles.length];if(candidate==='heal'&&this.advHeals===0||candidate==='ultimate'&&this.advEnergy<4||candidate==='guard'&&this.advGuard)continue;this.chooseAdventureStyle(candidate);break;}return;
+      e.preventDefault();const styles=['normal','heavy','guard','heal','ultimate'] as const;for(let i=1;i<=styles.length;i++){const candidate=styles[(styles.indexOf(this.advStyle)+i)%styles.length];if(!this.canSkill(candidate))continue;this.chooseAdventureStyle(candidate);break;}return;
     }
     if (e.key.length !== 1 || !/^[a-zA-Z-]$/.test(e.key)) return;
     e.preventDefault();
@@ -147,6 +166,7 @@ export class WorldModesController {
   private processChar(ch: string): void {
     if(!validTypingChar(ch))return;
     if (!this.fsm || !this.activeTypingKind) return;
+    if(this.activeTypingKind==='adventure'){if(this.advPending||this.advRun?.phase!=='fight'||this.advRaw.length>=180)return;this.advRaw+=ch;}
     const outcome = this.fsm.handleKey(ch);
     if (outcome.hit) {
       this.correctKeys += 1;
@@ -157,14 +177,7 @@ export class WorldModesController {
       if(outcome.wordCompleted){
         this.promptIdx++;
         if(this.activeTypingKind==='adventure'){
-          const style=this.advStyle;let dmg=0;
-          if(style==='normal')dmg=32;else if(style==='heavy')dmg=105;
-          else if(style==='guard'){this.advGuard=true;this.advFeedback='次の攻撃を完全防御！';}
-          else if(style==='heal'){this.advHeroHp=Math.min(100,this.advHeroHp+35);this.advHeals--;this.advFeedback='HP回復！';}
-          else if(style==='ultimate'){dmg=180;this.advEnergy=0;}
-          if(style!=='ultimate')this.advEnergy=Math.min(4,this.advEnergy+1);
-          if(dmg){dmg=Math.round(dmg*Math.min(1.5,1+this.combo/100));this.advEnemyHp=Math.max(0,this.advEnemyHp-dmg);this.advFeedback=dmg+' ダメージ！';this.canvas.triggerBattleDamage(dmg);if(this.advEnemyHp===0){void this.finishTypingEncounter();return;}}
-          this.advStyle='normal';this.pickAdventurePrompt();this.updateAdventureHud();this.updateTypingDom();return;
+          this.advPending={turn:this.advRun!.turn,skill:this.advStyle,typed:this.advRaw};this.updateTypingDom();this.updateAdventureHud();void this.syncAdventure();return;
         } else {
           this.canvas.triggerWordClear('GET!');
           if (this.promptIdx >= this.targetWords) {
@@ -185,33 +198,11 @@ export class WorldModesController {
     this.updateTypingDom();
   }
 
-  private startAdventureBattle(area: WorldAreaConfig, isBoss: boolean): void {
-    this.selectedArea = area;
-    this.activeTypingKind = 'adventure';
-    this.stopAdventureTimer();this.generation++;this.advIsBoss = isBoss;this.advHeroHp=100;this.advGuard=false;this.advEnergy=0;this.advHeals=2;this.advStyle='normal';this.advFeedback='敵の攻撃に注意！';this.errorMsg='';
-    this.advEnemyMaxHp = isBoss ? area.bossHp : area.monsterHp;
-    this.advEnemyHp = this.advEnemyMaxHp;
-    this.prompts = [...area.prompts, ...apiClient.getQuestions(isBoss?'SENTENCE':'WORD', {}).slice(0, 12)].sort(() => Math.random() - 0.5);
-    this.promptIdx = 0;
-    this.targetWords = isBoss ? 5 : 3;
-    this.correctKeys = 0;
-    this.missKeys = 0;
-    this.combo = 0;
-    this.startMs = Date.now();
-    this.pickAdventurePrompt();this.advNextAttack=Date.now()+14000;this.advTimer=window.setInterval(()=>this.tickAdventure(),150);
-
-    this.canvas.setMode('battle');
-    this.canvas.setBattleState({
-      monsterId: area.bossSpriteId,
-      monsterHpPct: 1,
-      heroHpPct: 1,
-      phase: 'normal',
-      guarding: false,
-      monsterWindupPct: 0,
-    });
-    soundManager.playBgm('training');
-    this.render();
-    this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();
+  private async startAdventureBattle(area:WorldAreaConfig,mode:AdventureMode){
+    if(this.advBusy)return;this.advBusy=true;const g=++this.generation;this.advReceipt=null;this.advPending=null;this.errorMsg='';this.statusMsg='';
+    try{const r=await apiClient.startAdventure(area.id,mode);if(g!==this.generation)return;this.advRun=null;this.applyAdventure(r);this.startTimer();}
+    catch(e){if(g===this.generation){this.errorMsg=e instanceof Error?e.message:'開始失敗';this.render();}}
+    finally{this.advBusy=false;}
   }
 
   private startLifeActivity(activity: Exclude<LifeActivityId, 'BUILDING'>): void {
@@ -238,21 +229,10 @@ export class WorldModesController {
     const mins = Math.max(1 / 60, (Date.now() - this.startMs) / 60_000);
     const cpm = Math.round(this.correctKeys / mins);
     const total = Math.max(1, this.correctKeys + this.missKeys);
-    const acc = Number(((this.correctKeys / total) * 100).toFixed(1));
+
 
     const cinematic=kind?this.canvas.playClearCinematic(kind==='adventure'?'VICTORY!':'CLEAR!'):Promise.resolve();
-    try{if (kind === 'adventure') {
-      const res = await apiClient.completeAdventureEncounter(
-        this.selectedArea.id,
-        this.advIsBoss,
-        cpm,
-        acc,
-      );
-      if(this.generation!==generation)return;
-      const mat = MATERIAL_META[res.materialId];
-      this.statusMsg = `🎉 ${this.advIsBoss ? this.selectedArea.bossName : this.selectedArea.monsterName}を討伐！ +${res.exp}EXP / +${res.coins}🪙 / ${mat.icon}${mat.nameJa}×${res.materialQty}`;
-      if (res.leveledUp) soundManager.playSfx('level_up');
-    } else if (kind === 'life') {
+    try{if(kind==='life'){
       const res = await apiClient.completeLifeActivity(this.lifeActivity, this.promptIdx, cpm);
       if(this.generation!==generation)return;
       const mat = MATERIAL_META[res.gainedMaterial];
@@ -295,6 +275,7 @@ export class WorldModesController {
   }
 
   public render(): void {
+    if(this.advRun?.phase==='choice'&&this.activeTypingKind==='adventure'){this.renderDungeonChoice();return;}
     if (this.activeTypingKind && this.fsm) {
       this.renderActiveTypingStage();
       return;
@@ -307,12 +288,13 @@ export class WorldModesController {
       <div class="lobby-shell" style="max-width:1060px;">
         <header class="rpg-panel top-hud interactive">
           <div style="display:flex; align-items:center; gap:10px;">
-            <button class="rpg-btn rpg-btn-secondary" id="btn-w-back" style="min-height:34px; padding:5px 12px; font-size:12px;">◀ 街へ戻る</button>
-            <span class="pixel-title" style="font-size:17px; color:#fde047;">🗺 TYPING WORLD - PHASE 4</span>
+            <button class="rpg-btn rpg-btn-secondary" id="btn-w-back" style="min-height:34px; padding:5px 12px; font-size:12px;">◀ ロビーへ戻る</button>
+            <span class="pixel-title" style="font-size:17px; color:#fde047;">⚔ TREASURE HUNTERS</span>
           </div>
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <span class="hud-stat-pill" style="color:#fde047;">🪙 ${coins}</span>
             <button class="rpg-btn ${this.subView === 'adventure' ? '' : 'rpg-btn-secondary'}" data-w-tab="adventure" style="min-height:34px; font-size:12px;">🗺 冒険マップ</button>
+            <button class="rpg-btn ${this.subView==='gear'?'':'rpg-btn-secondary'}" data-w-tab="gear" style="min-height:34px;font-size:12px">⚒ 装備・鍛冶屋</button>
             <button class="rpg-btn ${this.subView === 'life' ? '' : 'rpg-btn-secondary'}" data-w-tab="life" style="min-height:34px; font-size:12px;">🌾 生活・農園</button>
             <button class="rpg-btn ${this.subView === 'collection' ? '' : 'rpg-btn-secondary'}" data-w-tab="collection" style="min-height:34px; font-size:12px;">✨ ショップ＆着替</button>
             <button class="rpg-btn ${this.subView === 'quests' ? '' : 'rpg-btn-secondary'}" data-w-tab="quests" style="min-height:34px; font-size:12px;">📜 クエスト</button>
@@ -329,7 +311,7 @@ export class WorldModesController {
               ? this.renderLifeView()
               : this.subView === 'collection'
                 ? this.renderCollectionView()
-                : this.renderQuestsView()
+                : this.subView==='gear'?this.renderGearView():this.renderQuestsView()
         }
       </div>
     `;
@@ -360,7 +342,7 @@ export class WorldModesController {
         </header>
 
         <div class="rpg-panel typing-stage-card interactive" style="margin-top:10px;">
-          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><p id="adv-warning" class="arcade-event"></p><div class="arcade-skills"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替（入力中の単語はリセット）</div>`:''}
+          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><p id="adv-warning" class="arcade-event"></p><div class="arcade-skills"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替（入力開始前）</div>`:''}
           <div class="prompt-display-jp" id="w-prompt">${escapeHtml(p.display)}</div>
           <div class="prompt-kana" id="w-kana">
             <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>
@@ -391,7 +373,8 @@ export class WorldModesController {
     const mat = MATERIAL_META[sel.dropMaterial];
 
     return `
-      <div style="display:grid; grid-template-columns:1.35fr 1fr; gap:12px;">
+      ${this.renderReceipt()}
+      <div class="hunt-layout" style="display:grid; grid-template-columns:1.35fr 1fr; gap:12px;">
         <div class="rpg-panel interactive" style="padding:14px;">
           <h3 style="font-size:15px; color:#fde047; margin-bottom:10px;">🗺 8つのファンタジーワールド（エリアを選択）</h3>
           <div style="display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px;">
@@ -420,11 +403,34 @@ export class WorldModesController {
             <div>獲得素材: <strong>${mat.icon} ${mat.nameJa}</strong></div>
             <div>報酬目安: <strong style="color:#fde047;">+${sel.rewardCoins}🪙 / +${sel.rewardExp}EXP</strong></div>
           </div>
-          <button class="rpg-btn rpg-btn-sky" id="btn-adv-mob">⚔ 探索＆モンスター戦（${escapeHtml(sel.monsterName)}）</button>
-          <button class="rpg-btn rpg-btn-danger" id="btn-adv-boss">🐉 ダンジョンボス挑戦（${escapeHtml(sel.bossName)}）</button>
+          <button class="rpg-btn rpg-btn-sky" id="btn-adv-mob">⚔ モンスター討伐（${escapeHtml(sel.monsterName)}）</button>
+          <button class="rpg-btn rpg-btn-danger" id="btn-adv-boss">🐉 ボス討伐（${escapeHtml(sel.bossName)}）</button>
+          <h3>ダンジョン攻略</h3>
+          <button class="rpg-btn" data-dungeon="short">3部屋・3分</button><button class="rpg-btn" data-dungeon="standard">5部屋・5分</button><button class="rpg-btn" data-dungeon="hard">8部屋・10分（上級）</button>
+          <button class="rpg-btn rpg-btn-secondary" data-w-tab="gear">⚒ 装備確認・強化</button><small>勝利で装備を獲得。ボスは高レア＆限定装備のチャンス！</small>
         </div>
       </div>
     `;
+  }
+
+  private renderDungeonChoice(){
+    const r=this.advRun!;const labels:Record<DungeonChoice,string>={fight:r.room===r.rooms?'🐉 最終ボス':'⚔ 戦闘',elite:'💀 精鋭・追加報酬',rest:'🌿 休憩・体力回復',chest:'🎁 宝箱・装備追加',trap:'⚠ 罠・HP20と引き換えに宝箱2個',merchant:'🧪 商人・回復と引き換えに宝箱1個'};
+    this.overlay.innerHTML=`<div class="lobby-shell"><div class="rpg-panel interactive" style="padding:22px"><h2>部屋 ${r.room}/${r.rooms}</h2><p>HP ${r.heroHp}/${r.maxHp}　宝箱 ${r.treasures}　精鋭撃破 ${r.eliteWins}</p>${r.choices.map(c=>`<button class="rpg-btn" data-room-choice="${c}">${labels[c]}</button>`).join('')}<button class="rpg-btn rpg-btn-danger" id="abort-room">中断</button>${escapeHtml(this.errorMsg)}</div></div>`;
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-room-choice]').forEach(b=>b.onclick=()=>void this.chooseRoom(b.dataset.roomChoice as DungeonChoice));
+    this.overlay.querySelector<HTMLButtonElement>('#abort-room')!.onclick=()=>{this.dispose();this.canvas.setMode('town');this.render();};
+  }
+  private gearCard(item:GearItem,actions=false):string{
+    const loot=apiClient.getWorldProgress().loot??emptyLoot(),eq=loot.equipped[item.slot]===item.id;
+    return `<article class="gear-card" style="border-color:${RARITY_COLOR[item.rarity]}"><strong style="color:${RARITY_COLOR[item.rarity]}">${escapeHtml(item.name)} ${item.upgrade?'+'+item.upgrade:''}</strong><small>${item.rarity} · ${SLOT_LABEL[item.slot]} · Lv.${item.level} · 評価 ${gearRating(item)}</small><div>攻撃 ${item.power} / HP ${item.hp} / 防御 ${item.defense}</div>${item.weapon?`<div>${WEAPON_LABEL[item.weapon]}</div>`:''}${item.set?`<small>${SET_LABEL[item.set]}セット</small>`:''}${item.affixes.map(a=>`<small style="color:#a7f3d0">${AFFIX_LABEL[a.id]} +${a.value}</small>`).join('')}<small>${escapeHtml(item.source)}</small>${actions?`<div class="gear-actions"><button class="chip-btn" data-gear-action="${eq?'unequip':'equip'}" data-gear-id="${item.id}">${eq?'装備解除':'装備'}</button><button class="chip-btn" data-gear-action="lock" data-gear-id="${item.id}">${item.locked?'🔒解除':'🔓保護'}</button><button class="chip-btn" data-gear-action="upgrade" data-gear-id="${item.id}" ${item.upgrade>=10||loot.shards<upgradeCost(item)?'disabled':''}>強化 (${upgradeCost(item)})</button><button class="chip-btn" data-gear-action="salvage" data-gear-id="${item.id}" ${eq||item.locked?'disabled':''}>分解 +${salvageValue(item)}</button></div>`:''}</article>`;
+  }
+  private renderReceipt(){
+    if(this.advRun?.phase==='won')return '<div class="rpg-panel interactive" style="padding:12px">勝利！<button class="rpg-btn" id="claim-loot">戦利品を受け取る</button></div>';
+    const r=this.advReceipt;if(!r)return '';
+    return `<section class="rpg-panel interactive loot-drop"><h2>🎁 戦利品</h2><p>+${r.exp} EXP　+${r.coins} コイン　+${r.shards} 強化素材${r.overflowShards?'（容量超過分は素材 +'+r.overflowShards+' に変換）':''}</p><div class="loot-grid">${r.items.map(x=>this.gearCard(x)).join('')}</div><button class="rpg-btn" data-w-tab="gear">装備する</button></section>`;
+  }
+  private renderGearView(){
+    const loot=apiClient.getWorldProgress().loot??emptyLoot(),stats=statsForLoot(loot);
+    return `<section class="rpg-panel interactive loot-drop"><h2>⚒ 装備・鍛冶屋</h2><p>装備は冒険戦闘専用。タイピング練習・対戦には影響しません。</p><div class="gear-slots">${SLOTS.map(slot=>{const it=loot.items.find(x=>x.id===loot.equipped[slot]);return `<div><small>${SLOT_LABEL[slot]}</small><strong style="color:${it?RARITY_COLOR[it.rarity]:'#94a3b8'}">${it?escapeHtml(it.name):'未装備'}</strong></div>`;}).join('')}</div><p>攻撃 +${stats.power}　最大HP ${stats.hp}　防御 ${stats.defense}　💎 強化素材 ${loot.shards}</p>${Object.entries(stats.sets).map(([k,v])=>`<p>${SET_LABEL[k as keyof typeof SET_LABEL]} ${v}/3　${v>=3?'発動中：'+SET_EFFECT[k as keyof typeof SET_EFFECT]:'未発動'}</p>`).join('')}<h3>所持装備 ${loot.items.length}/120</h3><div class="loot-grid">${[...loot.items].sort((a,b)=>gearRating(b)-gearRating(a)).map(x=>this.gearCard(x,true)).join('')||'<p>モンスターを倒して最初の装備を手に入れよう！</p>'}</div></section>`;
   }
 
   private renderLifeView(): string {
@@ -603,13 +609,19 @@ export class WorldModesController {
 
     this.overlay.querySelector('#btn-adv-mob')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');
-      this.startAdventureBattle(this.selectedArea, false);
+      void this.startAdventureBattle(this.selectedArea, 'hunt');
     });
     this.overlay.querySelector('#btn-adv-boss')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');
-      this.startAdventureBattle(this.selectedArea, true);
+      void this.startAdventureBattle(this.selectedArea, 'boss');
     });
 
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-dungeon]').forEach(b=>b.onclick=()=>void this.startAdventureBattle(this.selectedArea,b.dataset.dungeon as AdventureMode));
+    this.overlay.querySelector<HTMLButtonElement>('#claim-loot')?.addEventListener('click',()=>void this.claimVictory());
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-gear-action]').forEach(b=>b.onclick=async()=>{
+      if(this.advBusy)return;const action=b.dataset.gearAction as 'equip'|'unequip'|'lock'|'upgrade'|'salvage';if(action==='salvage'&&!confirm('この装備を分解しますか？'))return;this.advBusy=true;
+      try{await apiClient.gearAction(action,b.dataset.gearId!);this.errorMsg='';await this.cb.onProfileUpdated();}catch(e){this.errorMsg=e instanceof Error?e.message:'操作失敗';}finally{this.advBusy=false;this.render();}
+    });
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-life-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
         soundManager.playSfx('btn_click');

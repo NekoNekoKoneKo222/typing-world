@@ -36,7 +36,7 @@ test('auth, registration, roles, race, saving and restart',async()=>{try{
  assert.equal((await rpc('setMaintenance',[true,'テストメンテ'],a.result.token)).status,400);
  assert.equal((await rpc('setMaintenance',[true,'テストメンテ'],token)).status,200);
  const state=await fetch(base+'/api/maintenance');assert.equal(state.headers.get('cache-control'),'no-store');assert.deepEqual(await state.json(),{enabled:true,message:'テストメンテ',reloadRevision:'initial'});
- for(const method of ['submitTrainingSession','submitGameCenterSession','submitPartyOrEventSession','completeAdventureEncounter','completeLifeActivity','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress','roomInfo','claimQuest','buyOrEquipCosmetic','upgradeTownBuilding','favoritePet','submitArcadeWord','useArcadeSkill','claimArcadeResult','removeBotFromRoom','setRoomBotFill']){
+ for(const method of ['submitTrainingSession','submitGameCenterSession','submitPartyOrEventSession','completeAdventureEncounter','completeLifeActivity','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress','roomInfo','claimQuest','buyOrEquipCosmetic','upgradeTownBuilding','favoritePet','submitArcadeWord','useArcadeSkill','claimArcadeResult','removeBotFromRoom','setRoomBotFill','startAdventure','adventureInfo','adventureAction','adventureRoom','claimAdventureLoot','gearAction']){
    const blocked=await rpc(method,[],a.result.token);assert.equal(blocked.status,503,method);assert.equal(blocked.code,'MAINTENANCE');
  }
  assert.equal((await rpc('createOnlineRoom',[],token)).status,503);
@@ -70,5 +70,24 @@ test('auth, registration, roles, race, saving and restart',async()=>{try{
  const botId=bot.result.participants.find(p=>p.isBot).id;
  assert.equal((await rpc('removeBotFromRoom',[chaos.result.id,botId],b.result.token)).result.participants.length,1);
  assert.equal((await rpc('startRoom',[chaos.result.id],b.result.token)).result.participants.length,2);
+
+ const uid=a.result.token,other=b.result.token;
+ assert.equal((await rpc('completeAdventureEncounter',['START_TOWN',true,100,100],uid)).status,400);
+ let adv=await rpc('startAdventure',['START_TOWN','hunt'],uid);assert.equal(adv.status,200);
+ assert.equal((await rpc('claimAdventureLoot',[adv.result.id],uid)).status,400);
+ assert.equal((await rpc('adventureInfo',[adv.result.id],other)).status,400);
+ for(let i=0;adv.result.phase==='fight'&&i<5;i++){
+   const state=adv.result;const keys=new RomajiTypingFSM(state.questions.heavy.reading).getDisplayState().remainingRomaji;
+   await new Promise(r=>setTimeout(r,keys.length*50+100));
+   adv=await rpc('adventureAction',[state.id,state.turn,'heavy',keys],uid);assert.equal(adv.status,200,adv.error);
+ }
+ assert.equal(adv.result.phase,'won');
+ const receipt=await rpc('claimAdventureLoot',[adv.result.id],uid);assert.equal(receipt.status,200,receipt.error);assert.ok(receipt.result.items.length);
+ const duplicate=await rpc('claimAdventureLoot',[adv.result.id],uid);assert.deepEqual(duplicate.result,receipt.result);assert.equal(duplicate.snapshot.user.profile.coins,receipt.snapshot.user.profile.coins);
+ const item=receipt.result.items[0];assert.equal((await rpc('gearAction',['equip',item.id],uid)).status,200);assert.equal((await rpc('gearAction',['salvage',item.id],uid)).status,400);
+ assert.equal((await rpc('gearAction',['lock',item.id],uid)).status,200);
+ await stop();await start();const gear=await rpc('snapshot',[],uid);assert.equal(gear.snapshot.progress.loot.equipped[item.slot],item.id);assert.equal(gear.snapshot.progress.loot.items.find(x=>x.id===item.id).locked,true);
+ assert.equal((await rpc('setSchoolMode',[true],token)).status,200);assert.equal((await rpc('startAdventure',['START_TOWN','hunt'],uid)).status,400);
+ assert.equal((await rpc('setSchoolMode',[false],token)).status,200);
 
  }finally{await stop();await rm(dir,{recursive:true,force:true});}});

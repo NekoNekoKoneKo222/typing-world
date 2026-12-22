@@ -1,3 +1,6 @@
+import {createAdventure,advanceAdventure,performAdventureAction,chooseDungeonRoom,type AdventureRun} from './games/adventure.js';
+import {rollGear,storeGear,secretGear,INVENTORY_LIMIT} from './games/loot.js';
+import {emptyLoot,statsForLoot,SLOTS,salvageValue,upgradeCost,type GearSlot,type LootReceipt,type AdventureMode,type AdventureSkill,type DungeonChoice} from '../../shared/loot/gear.js';
 import {RomajiTypingFSM} from '../../shared/typing/romajiEngine.js';
 import {isArcade,initArcade,advanceArcade,arcadeWord,arcadeAction,arcadeLeave} from './games/arcade.js';
 import type {ArcadeAction} from '../../shared/types/index.js';
@@ -139,6 +142,7 @@ function createDefaultWorldProgress(): PlayerWorldProgress {
 const BOT_NAMES = ['そらまる', 'ことね', 'りく', 'みお', 'はるき', 'ゆい', 'れん', 'あおい'];
 
 export class GameService {
+  private adventureRuns=new Map<string,AdventureRun>();
   private users = new Map<string, StoredUser>();
   private classes = new Map<string, LocalClassRecord>();
   private announcements: AnnouncementItem[] = [...INITIAL_ANNOUNCEMENTS];
@@ -229,6 +233,7 @@ export class GameService {
       prog = createDefaultWorldProgress();
       this.worldProgressByUser.set(uid, prog);
     }
+    prog.loot??=emptyLoot();
     return prog;
   }
 
@@ -259,7 +264,7 @@ export class GameService {
   public requestGlobalReload(): string {
     this.requireRole('ADMIN');
     this.reloadRevision=randomUUID();
-    this.rooms.clear();
+    this.rooms.clear();this.adventureRuns.clear();
     return this.reloadRevision;
   }
 
@@ -856,7 +861,53 @@ export class GameService {
   }
 
   // ==================== PHASE 4: ADVENTURE, LIFE, COLLECTION ====================
-  public async completeAdventureEncounter(
+  public startAdventure(areaId:WorldAreaId,mode:AdventureMode){
+    const user=this.requireRole('PLAYER');const prog=this.getWorldProgress();
+    const now=Date.now();for(const [id,r] of this.adventureRuns)if(now-r.deadline>600000)this.adventureRuns.delete(id);
+    const previous=this.adventureRuns.get(user.userId);
+    if(previous?.phase==='won'&&prog.loot!.lastReceipt?.runId!==previous.id)throw Error('先に前の戦利品を受け取ってください。');
+    if(previous?.phase==='fight'&&now-previous.startedAt<750)throw Error('少し待って再試行してください。');
+    const r=createAdventure(areaId,mode,statsForLoot(prog.loot!),now);this.adventureRuns.set(user.userId,r);return r;
+  }
+  public adventureInfo(id:string){
+    const r=this.adventureRuns.get(this.requireRole('PLAYER').userId);if(!r||r.id!==id)throw Error('冒険セッションがありません。再挑戦してください。');return advanceAdventure(r);
+  }
+  public adventureAction(id:string,turn:number,skill:AdventureSkill,typed:string){return performAdventureAction(this.adventureInfo(id),turn,skill,typed);}
+  public adventureRoom(id:string,room:number,choice:DungeonChoice){const r=this.adventureInfo(id);if(room<r.room)return r;if(room!==r.room)throw Error('部屋が同期されていません。');return chooseDungeonRoom(r,choice);}
+  public abandonAdventure(id:string){const uid=this.requireRole('PLAYER').userId;const run=this.adventureRuns.get(uid);if(run?.id===id&&run.phase!=='won')this.adventureRuns.delete(uid);}
+  public getActiveAdventure(){const r=this.adventureRuns.get(this.requireRole('PLAYER').userId);return r?advanceAdventure(r):null;}
+  public async claimAdventureLoot(id:string):Promise<LootReceipt>{
+    const user=this.requireRole('PLAYER'),progress=this.getWorldProgress(),loot=progress.loot!;
+    if(loot.lastReceipt?.runId===id)return loot.lastReceipt;
+    const run=this.adventureInfo(id);if(run.phase!=='won')throw Error('冒険をクリアしてから受け取れます。');
+    const tier=WORLD_AREAS.findIndex(a=>a.id===run.areaId),boss=run.isBoss;
+    const duration=Math.max(1000,run.serverNow-run.startedAt);
+    const accuracy=100*run.correct/Math.max(1,run.correct+run.miss);
+    const reward=await this.completeAdventureEncounter(run.areaId as WorldAreaId,boss,Math.min(1200,Math.round(run.correct*60000/duration)),accuracy);
+    const dungeon=run.rooms>1;
+    const count=Math.min(12,(boss?2:1)+run.treasures+run.eliteWins+(dungeon?Math.floor(run.rooms/2):0));
+    const generated=Array.from({length:count},()=>rollGear(tier,boss,run.areaId));
+    generated.unshift(...secretGear(loot,run,tier,progress.defeatedBosses.length>=8));
+    const stored=storeGear(loot,generated);const shards=1+(boss?2:0)+run.eliteWins;loot.shards+=shards;loot.victories++;if(boss)loot.bossVictories++;if(dungeon)loot.dungeonClears++;loot.highestTier=Math.max(loot.highestTier,tier+1);
+    const extra=Math.max(0,Math.floor(reward.materialQty*(run.stats.materialMult+(run.stats.affixes.fortune??0)/100))-reward.materialQty);
+    progress.life.materials[reward.materialId]+=extra;
+    this.growPet(user,run.correct,accuracy,duration);
+    this.recordLearning(user,'ADVENTURE',Math.min(1200,Math.round(run.correct*60000/duration)),Number(accuracy.toFixed(1)),duration,run.fights);
+    return loot.lastReceipt={runId:id,coins:reward.coins,exp:reward.exp,materialId:reward.materialId,materialQty:reward.materialQty+extra,items:stored.kept,overflowShards:stored.overflowShards,shards,message:'冒険クリア！'};
+  }
+  public gearAction(action:'equip'|'unequip'|'lock'|'salvage'|'upgrade',id:string){
+    this.requireRole('PLAYER');const loot=this.getWorldProgress().loot!;
+    const item=loot.items.find(x=>x.id===id);if(!item)throw Error('装備が見つかりません。');
+    const equipped=loot.equipped[item.slot]===id;
+    if(action==='equip')loot.equipped[item.slot]=id;
+    else if(action==='unequip'){if(equipped)delete loot.equipped[item.slot];}
+    else if(action==='lock')item.locked=!item.locked;
+    else if(action==='salvage'){if(item.locked||equipped)throw Error('装備中・ロック中は分解できません。');loot.shards+=salvageValue(item);loot.items=loot.items.filter(x=>x.id!==id);}
+    else if(action==='upgrade'){const cost=upgradeCost(item);if(item.upgrade>=10||loot.shards<cost)throw Error('強化上限または素材不足です。');loot.shards-=cost;item.upgrade++;}
+    else throw Error('無効な操作です。');
+    return loot;
+  }
+  private async completeAdventureEncounter(
     areaId: WorldAreaId,
     isBoss: boolean,
     cpm: number,
@@ -1214,7 +1265,7 @@ export class GameService {
   public setMaintenance(enabled: boolean, message: string): MaintenanceState {
     this.requireRole('ADMIN');
     if(typeof enabled!=='boolean'||typeof message!=='string') throw new Error('設定が不正です。');
-    if(enabled) this.rooms.clear();
+    if(enabled){this.rooms.clear();this.adventureRuns.clear();}
     this.maintenance = {
       enabled,
       message: message.trim().slice(0, 160) || '現在メンテナンスモードです。',

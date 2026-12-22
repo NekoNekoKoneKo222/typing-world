@@ -907,11 +907,18 @@ html,body,#app-overlay,#app-overlay *{touch-action:manipulation;-webkit-tap-high
 .arcade-feature{order:-1;min-height:134px!important;border:2px solid #f7b64f!important}
 .bomb-feature{background:linear-gradient(135deg,#503133,#242a3b)!important}
 .chaos-feature{background:linear-gradient(135deg,#214d59,#223149)!important;border-color:#65d9ff!important}
-.town-hub{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;align-items:center;margin-bottom:12px}
-.town-map{width:min(100%,480px);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;background:#192d24;border:5px solid #70583e;border-radius:8px;padding:5px;box-sizing:border-box}
-.town-cell{position:relative;min-width:0;aspect-ratio:1.15;background:#719d58;border:1px solid #547a41;border-radius:3px;color:#f8f8e3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;font:inherit;touch-action:manipulation;padding:2px}
-.town-building{background:linear-gradient(#536e96 0 38%,#75553d 38%);border:2px solid #c4a775}
-.town-building span:first-child{font-size:clamp(18px,3vw,27px)}.town-building small{font-size:clamp(9px,1vw,11px);text-shadow:1px 1px #17222f}
-.town-cell.town-current{outline:2px solid #fff293;z-index:1}
-.town-marker{position:absolute;right:4px;bottom:3px;width:14px;height:14px;line-height:10px;background:var(--town-skin);border:2px solid #fff4ca;border-radius:4px;color:#192636;font-size:10px}
-.town-marker[hidden]{display:none!important}.town-controls{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:250px;text-align:center}.town-controls small{font-size:11px;line-height:1.5}
+.hunt-feature{background:linear-gradient(135deg,#3b4e2a,#263548)!important;border-color:#a3e635!important}
+
+/* TREASURE HUNTERS */
+.loot-drop { padding: 16px; margin-bottom: 12px; }
+.loot-drop h2 { font-size: 20px; color: #fde047; margin: 0 0 8px; }
+.loot-drop p { margin: 7px 0; }
+.loot-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(220px,1fr)); gap: 10px; margin: 12px 0; }
+.gear-card { display:flex; flex-direction:column; gap:6px; background:#111827; border:2px solid; padding:12px; border-radius:8px; box-shadow:0 3px 0 #0008; }
+.gear-card small { font-size:12px; }
+.gear-card strong { font-size:16px; }
+.gear-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
+.gear-actions button { min-height:36px; }
+.gear-slots { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:8px; }
+.gear-slots div { display:flex; flex-direction:column; background:#192437; border:1px solid #475569; border-radius:5px; padding:10px; }
+@media(max-width:720px){.hunt-layout{grid-template-columns:1fr!important}.loot-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}}

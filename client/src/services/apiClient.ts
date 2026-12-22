@@ -63,7 +63,7 @@ class ApiClient {
   private lastSnapshot=0;
   private refreshTask:Promise<void>|null=null;
   private async call(method:string,args:unknown[]=[]): Promise<any> {
-    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill'].includes(method)})});
+    const response=await fetch('/api/game',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args,compact:['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure'].includes(method)})});
     let payload:any;try{payload=await response.json();}catch{throw new Error('サーバー起動中または通信エラーです。再試行してください。');} if(!response.ok) {if(payload.code==='MAINTENANCE')window.dispatchEvent(new Event('tw-maintenance'));const err=new Error(payload.error || 'サーバーとの通信に失敗しました。');Object.assign(err,{status:response.status});throw err;}
     if(payload.snapshot){this.data=payload.snapshot;this.lastSnapshot=Date.now();}
     
@@ -106,7 +106,14 @@ class ApiClient {
   async submitTrainingSession(...args:Parameters<GameService['submitTrainingSession']>):Promise<Awaited<ReturnType<GameService['submitTrainingSession']>>> {return this.call('submitTrainingSession',args);}
   async submitGameCenterSession(...args:Parameters<GameService['submitGameCenterSession']>):Promise<Awaited<ReturnType<GameService['submitGameCenterSession']>>> {return this.call('submitGameCenterSession',args);}
   async claimQuest(...args:Parameters<GameService['claimQuest']>):Promise<Awaited<ReturnType<GameService['claimQuest']>>> {return this.call('claimQuest',args);}
-  async completeAdventureEncounter(...args:Parameters<GameService['completeAdventureEncounter']>):Promise<Awaited<ReturnType<GameService['completeAdventureEncounter']>>> {return this.call('completeAdventureEncounter',args);}
+  async startAdventure(...args:Parameters<GameService['startAdventure']>):Promise<Awaited<ReturnType<GameService['startAdventure']>>>{return this.call('startAdventure',args);}
+  async adventureInfo(...args:Parameters<GameService['adventureInfo']>):Promise<Awaited<ReturnType<GameService['adventureInfo']>>>{return this.call('adventureInfo',args);}
+  async adventureAction(...args:Parameters<GameService['adventureAction']>):Promise<Awaited<ReturnType<GameService['adventureAction']>>>{return this.call('adventureAction',args);}
+  async adventureRoom(...args:Parameters<GameService['adventureRoom']>):Promise<Awaited<ReturnType<GameService['adventureRoom']>>>{return this.call('adventureRoom',args);}
+  async abandonAdventure(...args:Parameters<GameService['abandonAdventure']>):Promise<Awaited<ReturnType<GameService['abandonAdventure']>>>{return this.call('abandonAdventure',args);}
+  async getActiveAdventure(...args:Parameters<GameService['getActiveAdventure']>):Promise<Awaited<ReturnType<GameService['getActiveAdventure']>>>{return this.call('getActiveAdventure',args);}
+  async claimAdventureLoot(...args:Parameters<GameService['claimAdventureLoot']>):Promise<Awaited<ReturnType<GameService['claimAdventureLoot']>>>{return this.call('claimAdventureLoot',args);}
+  async gearAction(...args:Parameters<GameService['gearAction']>):Promise<Awaited<ReturnType<GameService['gearAction']>>>{return this.call('gearAction',args);}
   async completeLifeActivity(...args:Parameters<GameService['completeLifeActivity']>):Promise<Awaited<ReturnType<GameService['completeLifeActivity']>>> {return this.call('completeLifeActivity',args);}
   async upgradeTownBuilding(...args:Parameters<GameService['upgradeTownBuilding']>):Promise<Awaited<ReturnType<GameService['upgradeTownBuilding']>>> {return this.call('upgradeTownBuilding',args);}
   async favoritePet(id:string):Promise<boolean>{return this.call('favoritePet',[id]);}

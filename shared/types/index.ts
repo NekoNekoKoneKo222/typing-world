@@ -1,3 +1,4 @@
+import type {LootProgress} from '../loot/gear.js';
 export type UserRole = 'OWNER' | 'ADMIN' | 'MODERATOR' | 'TEACHER' | 'PLAYER';
 
 export type GameModeId =
@@ -425,6 +426,7 @@ export interface CosmeticItem {
 
 export interface GiftNotice {id:string;itemId:string;from:string;at:string;read:boolean}
 export interface PlayerWorldProgress {
+  loot?:LootProgress;
   arcadeMatches?:number;arcadeWins?:number;bombWins?:number;chaosWins?:number;
   gifts?:GiftNotice[];
   petExp?:Record<string,number>;
