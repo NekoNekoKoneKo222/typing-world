@@ -255,9 +255,6 @@ export class GameService {
     const classCode = normalizeClassCode(rawClassCode);
     const nameCheck = validateDisplayName(rawDisplayName);
 
-    if (!classCode) {
-      throw new Error('クラスIDを入力してください。');
-    }
     if (!nameCheck.valid) {
       throw new Error(nameCheck.error || '表示名が正しくありません。');
     }
@@ -265,10 +262,10 @@ export class GameService {
     const cls = Array.from(this.classes.values()).find(
       (c) => c.classCode.toUpperCase() === classCode,
     );
-    if (!cls) {
-      throw new Error('指定されたクラスIDが見つかりません。先生に確認してください。');
+    if (classCode && !cls) {
+      throw new Error('指定されたクラスIDが見つかりません。');
     }
-    if (!cls.isActive) {
+    if (cls && !cls.isActive) {
       throw new Error('このクラスIDは現在無効化されています。');
     }
 
@@ -288,8 +285,8 @@ export class GameService {
         accountCode,
         displayName: nameCheck.sanitized,
         role: 'PLAYER',
-        classId: cls.id,
-        className: cls.name,
+        classId: cls?.id ?? null,
+        className: cls?.name ?? null,
         level: 1,
         exp: 0,
         nextLevelExp: expRequiredForLevel(1),
@@ -319,8 +316,10 @@ export class GameService {
     };
 
     this.users.set(userId, rec);
-    cls.memberIds.push(userId);
-    cls.memberCount = cls.memberIds.length;
+    if (cls) {
+      cls.memberIds.push(userId);
+      cls.memberCount = cls.memberIds.length;
+    }
     this.friendsByUser.set(userId, []);
     this.activeUserId = userId;
 

@@ -17,11 +17,11 @@ class SoundManager {
   private bgm: Record<'town' | 'training', Howl> | null = null;
   private sfx: Record<SfxName, Howl> | null = null;
   private currentTrack: BgmTrack = 'none';
-  private muted = false;
+  private muted = true;
   private unlocked = false;
   private lastKeySfx=0;
   private bgmVolume=1;private sfxVolume=1;
-  public setVolumes(bgm:number,sfx:number):void{this.bgmVolume=Math.max(0,Math.min(1,bgm));this.sfxVolume=Math.max(0,Math.min(1,sfx));for(const a of Object.values(this.bgm??{}))a.volume(this.bgmVolume);for(const a of Object.values(this.sfx??{}))a.volume(this.sfxVolume);if(this.synthMaster&&this.synthCtx)this.synthMaster.gain.setValueAtTime(this.muted?0:.72*this.sfxVolume,this.synthCtx.currentTime);}
+  public setVolumes(bgm:number,sfx:number):void{bgm=0;sfx=0;this.bgmVolume=Math.max(0,Math.min(1,bgm));this.sfxVolume=Math.max(0,Math.min(1,sfx));for(const a of Object.values(this.bgm??{}))a.volume(this.bgmVolume);for(const a of Object.values(this.sfx??{}))a.volume(this.sfxVolume);if(this.synthMaster&&this.synthCtx)this.synthMaster.gain.setValueAtTime(this.muted?0:.72*this.sfxVolume,this.synthCtx.currentTime);}
 
   // Web Audio API 16-bit Chiptune Synthesizer for enhanced Battle SFX
   private synthCtx: AudioContext | null = null;
@@ -178,7 +178,7 @@ class SoundManager {
     }
   }
 
-  public playBgm(track: BgmTrack): void {
+  public playBgm(track: BgmTrack): void {if(true)return;
     this.currentTrack = track;
     if (!this.unlocked) return;
     this.ensureInit();
@@ -192,7 +192,7 @@ class SoundManager {
     }
   }
 
-  public playSfx(name: SfxName): void {
+  public playSfx(name: SfxName): void {if(true)return;
     if (this.muted || !this.unlocked) return;
     if(name==='key_ok'||name==='key_miss'){const now=performance.now();if(now-this.lastKeySfx<65)return;this.lastKeySfx=now;}
     this.ensureInit();
@@ -358,17 +358,12 @@ class SoundManager {
     return this.muted;
   }
 
-  public setMuted(value:boolean):void {if(this.muted!==value)this.toggleMute();}
+  public setMuted(_value:boolean):void {this.muted=true;Howler.mute(true);}
   public toggleMute(): boolean {
-    this.muted = !this.muted;
-    Howler.mute(this.muted);
-    if (this.synthMaster && this.synthCtx) {
-      this.synthMaster.gain.setValueAtTime(this.muted ? 0 : 0.72*this.sfxVolume, this.synthCtx.currentTime);
-    }
-    if (!this.muted && this.unlocked && this.currentTrack !== 'none') {
-      this.playBgm(this.currentTrack);
-    }
-    return this.muted;
+    this.muted = true;
+    Howler.mute(true);
+    if (this.synthMaster && this.synthCtx) this.synthMaster.gain.setValueAtTime(0, this.synthCtx.currentTime);
+    return true;
   }
 }
 

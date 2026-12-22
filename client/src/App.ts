@@ -79,9 +79,9 @@ export class TypingWorldApp {
   private trainingTab='basic';
   private lobbyExtrasOpen=false;
   private giftOpen=false;
-  private preferences={effects:'normal',textSize:'normal',muted:false,bgm:100,sfx:100,theme:'dark',font:'mono',romaji:'flex'};
+  private preferences={effects:'normal',textSize:'normal',muted:true,bgm:0,sfx:0,theme:'dark',font:'mono',romaji:'flex'};
   private applyPreferences():void {document.body.classList.toggle('large-typing-text',this.preferences.textSize==='large');this.canvasRenderer.setEffects(this.preferences.effects==='normal');soundManager.setMuted(this.preferences.muted);soundManager.setVolumes(this.preferences.bgm/100,this.preferences.sfx/100);document.body.classList.toggle('tw-light',this.preferences.theme==='light');document.body.classList.toggle('tw-font-sans',this.preferences.font==='sans');}
-  private loadPreferences():void {try{const raw=JSON.parse(localStorage.getItem('tw-preferences')||'{}');this.preferences={effects:raw.effects==='low'?'low':'normal',textSize:raw.textSize==='large'?'large':'normal',muted:raw.muted===true,bgm:Number.isFinite(raw.bgm)?Math.max(0,Math.min(100,raw.bgm)):100,sfx:Number.isFinite(raw.sfx)?Math.max(0,Math.min(100,raw.sfx)):100,theme:raw.theme==='light'?'light':'dark',font:raw.font==='sans'?'sans':'mono',romaji:raw.romaji==='canonical'?'canonical':'flex'};}catch{}this.applyPreferences();}
+  private loadPreferences():void {try{const raw=JSON.parse(localStorage.getItem('tw-preferences')||'{}');this.preferences={effects:raw.effects==='low'?'low':'normal',textSize:raw.textSize==='large'?'large':'normal',muted:true,bgm:0,sfx:0,theme:raw.theme==='light'?'light':'dark',font:raw.font==='sans'?'sans':'mono',romaji:raw.romaji==='canonical'?'canonical':'flex'};}catch{}this.applyPreferences();}
   private storePreferences():void {try{localStorage.setItem('tw-preferences',JSON.stringify(this.preferences));}catch{}this.applyPreferences();}
   private syncCosmetics():void {const p=this.lobbyData?.profile;const equipped=this.lobbyData?.worldProgress.equipped;if(!p||!equipped){this.canvasRenderer.setCosmetics('#38bdf8','slime_mint','');return;}const skin=apiClient.getCosmetics().find(c=>c.id===equipped.skin);this.canvasRenderer.setCosmetics(skin?.accentColor??'#38bdf8',equipped.pet,equipped.title);}
   private renderSettings():void {this.overlay.innerHTML=`<div class="lobby-shell"><section class="rpg-panel interactive" style="padding:20px;max-width:600px;width:100%;margin:auto"><h2>設定</h2><div class="tw-settings"><label>演出 <select id="pref-effects" class="form-input"><option value="normal" ${this.preferences.effects==='normal'?'selected':''}>通常（強い点滅なし）</option><option value="low" ${this.preferences.effects==='low'?'selected':''}>軽量・動き控えめ</option></select></label><label>文字サイズ <select id="pref-text" class="form-input"><option value="normal" ${this.preferences.textSize==='normal'?'selected':''}>標準</option><option value="large" ${this.preferences.textSize==='large'?'selected':''}>大きめ</option></select></label><label>BGM <input id="pref-bgm" type="range" min="0" max="100" value="${this.preferences.bgm}"></label><label>効果音 <input id="pref-sfx" type="range" min="0" max="100" value="${this.preferences.sfx}"></label><label>配色 <select id="pref-theme" class="form-input"><option value="dark" ${this.preferences.theme==='dark'?'selected':''}>ダーク</option><option value="light" ${this.preferences.theme==='light'?'selected':''}>ライト</option></select></label><label>文字フォント <select id="pref-font" class="form-input"><option value="mono" ${this.preferences.font==='mono'?'selected':''}>等幅</option><option value="sans" ${this.preferences.font==='sans'?'selected':''}>ゴシック</option></select></label><label>ローマ字 <select id="pref-romaji" class="form-input"><option value="flex" ${this.preferences.romaji==='flex'?'selected':''}>柔軟入力</option><option value="canonical" ${this.preferences.romaji==='canonical'?'selected':''}>表示どおり（道場のみ）</option></select></label><label><input id="pref-mute" type="checkbox" ${this.preferences.muted?'checked':''}> 音声をミュート</label></div><p style="font-size:12px;color:#aebed0;margin:12px 0">設定はこの端末に保存します。長時間の練習では適度に休憩しましょう。</p><button class="rpg-btn" id="pref-back">ロビーに戻る</button></section></div>`;const update=()=>{this.preferences.effects=this.overlay.querySelector<HTMLSelectElement>('#pref-effects')!.value;this.preferences.textSize=this.overlay.querySelector<HTMLSelectElement>('#pref-text')!.value;this.preferences.muted=this.overlay.querySelector<HTMLInputElement>('#pref-mute')!.checked;this.preferences.bgm=Number(this.overlay.querySelector<HTMLInputElement>('#pref-bgm')!.value);this.preferences.sfx=Number(this.overlay.querySelector<HTMLInputElement>('#pref-sfx')!.value);this.preferences.theme=this.overlay.querySelector<HTMLSelectElement>('#pref-theme')!.value;this.preferences.font=this.overlay.querySelector<HTMLSelectElement>('#pref-font')!.value;this.preferences.romaji=this.overlay.querySelector<HTMLSelectElement>('#pref-romaji')!.value;this.storePreferences();};this.overlay.querySelectorAll('#pref-effects,#pref-text,#pref-mute,#pref-bgm,#pref-sfx,#pref-theme,#pref-font,#pref-romaji').forEach(el=>el.addEventListener('change',update));this.overlay.querySelector('#pref-back')?.addEventListener('click',()=>void this.enterLobby());}
@@ -569,7 +569,7 @@ export class TypingWorldApp {
         <div class="rpg-panel auth-card interactive">
           <div class="auth-tabs">
             <button class="auth-tab ${this.authTab === 'register' ? 'active' : ''}" id="tab-register">
-              クラスIDで新規登録
+              新規登録
             </button>
             <button class="auth-tab ${this.authTab === 'login' ? 'active' : ''}" id="tab-login">
               アカウントでログイン
@@ -582,12 +582,6 @@ export class TypingWorldApp {
             this.authTab === 'register'
               ? `
             <form id="form-register">
-              <div class="form-group">
-                <label>
-                  <span>先生からもらったクラスID</span>
-                </label>
-                <input class="form-input" id="input-class-code" type="text" placeholder="先生から発行されたID" autocomplete="off" />
-              </div>
               <div class="form-group">
                 <label>
                   <span>ゲーム内表示名（2〜16文字・HTMLタグ不可）</span>
@@ -635,7 +629,7 @@ export class TypingWorldApp {
     this.overlay.querySelector('#form-register')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       soundManager.playSfx('btn_click');
-      const code = this.overlay.querySelector<HTMLInputElement>('#input-class-code')?.value || '';
+      const code = ''; // クラスIDなしで登録
       const name = this.overlay.querySelector<HTMLInputElement>('#input-display-name')?.value || '';
       try {
         this.authError = '';
