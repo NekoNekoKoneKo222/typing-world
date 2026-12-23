@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {SaveHistory,canonical} from './saveHistory.js';
 import { GameService } from './gameService.js';
 import { verifySessionToken } from './auth/cryptoAuth.js';
 const game=new GameService();
-const allowed=new Set('snapshot login logout registerWithClass changeDisplayName requestGlobalReload submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter startAdventure adventureInfo adventureAction adventureRoom abandonAdventure getActiveAdventure claimAdventureLoot gearAction completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet bulkGift createCosmetic markGiftsRead setSchoolMode createTypingEvent submitPartyOrEventSession createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom removeBotFromRoom setRoomBotFill submitArcadeWord useArcadeSkill claimArcadeResult addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
+const allowed=new Set('snapshot login logout registerWithClass changeDisplayName requestGlobalReload submitTrainingSession submitGameCenterSession claimQuest completeAdventureEncounter startAdventure adventureInfo adventureAction adventureRoom abandonAdventure getActiveAdventure claimAdventureLoot gearAction buildAction completeLifeActivity upgradeTownBuilding buyOrEquipCosmetic giftCosmetic favoritePet bulkGift createCosmetic markGiftsRead setSchoolMode createTypingEvent submitPartyOrEventSession createClass assignStudent findAccounts listPlayerBackups restorePlayerBackup toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent createOnlineRoom joinOnlineRoomByCode addBotToRoom removeBotFromRoom setRoomBotFill setCardDeck submitArcadeWord useArcadeSkill claimArcadeResult addFriendByCode roomInfo leaveRoom startRoom finishRoom updateRoomProgress'.split(' '));
 // During maintenance, only login/logout, reads and role-checked administration remain.
-const maintenanceAllowed=new Set('snapshot login logout registerWithClass requestGlobalReload leaveRoom createClass toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent setSchoolMode createTypingEvent giftCosmetic bulkGift createCosmetic'.split(' '));
-const volatile=new Set(['snapshot','login','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure','roomInfo','createOnlineRoom','joinOnlineRoomByCode','addBotToRoom','removeBotFromRoom','setRoomBotFill','submitArcadeWord','useArcadeSkill','leaveRoom','startRoom','finishRoom','updateRoomProgress']);
+const maintenanceAllowed=new Set('snapshot login logout registerWithClass requestGlobalReload leaveRoom createClass assignStudent findAccounts listPlayerBackups restorePlayerBackup toggleClassActive reissueStudentPassword toggleUserActive updateUserRole updateQuestion addQuestion deleteQuestion postAnnouncement deleteAnnouncement setMaintenance setActiveSeasonalEvent setSchoolMode createTypingEvent giftCosmetic bulkGift createCosmetic'.split(' '));
+const volatile=new Set(['snapshot','login','listPlayerBackups','findAccounts','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure','roomInfo','createOnlineRoom','joinOnlineRoomByCode','addBotToRoom','removeBotFromRoom','setRoomBotFill','setCardDeck','submitArcadeWord','useArcadeSkill','leaveRoom','startRoom','finishRoom','updateRoomProgress']);
 const root=process.cwd();
 const production=process.env.NODE_ENV==='production';
 const cookieName = production ? '__Host-tw_session' : 'tw_session';
@@ -19,11 +20,27 @@ if(!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length<32) throw new Erro
 const dbUrl=process.env.DATABASE_URL;
 if(production&&!dbUrl)throw new Error('DATABASE_URL is required in production');
 const file=path.resolve(process.env.LOCAL_DATA_FILE||'.local-data/world.json');
-let pool:any;
-if(dbUrl){const pkg='pg'; const pg=await import(pkg);pool=new pg.default.Pool({connectionString:dbUrl});await pool.query('CREATE TABLE IF NOT EXISTS typing_world_state (id integer PRIMARY KEY, data jsonb NOT NULL)');const r=await pool.query('SELECT data FROM typing_world_state WHERE id=1');if(r.rows[0])game.restore(r.rows[0].data);}
-else{try{game.restore(JSON.parse(await fs.readFile(file,'utf8')));}catch(e:any){if(e.code!=='ENOENT')throw e;}}
-async function save(){const data=JSON.stringify(game.dump());if(pool){await pool.query('INSERT INTO typing_world_state(id,data) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data',[data]);}else{await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file+'.tmp',data,{mode:0o600});await fs.rename(file+'.tmp',file);}}
-game.bootstrapOwner(process.env.OWNER_PASSWORD||'');await save();
+let pool:any;let persisted:any=null;
+if(dbUrl){const pkg='pg'; const pg=await import(pkg);pool=new pg.default.Pool({connectionString:dbUrl});await pool.query('CREATE TABLE IF NOT EXISTS typing_world_state (id integer PRIMARY KEY, data jsonb NOT NULL)');const r=await pool.query('SELECT data FROM typing_world_state WHERE id=1');if(r.rows[0]){persisted=r.rows[0].data;game.restore(structuredClone(persisted));}}
+else{try{persisted=JSON.parse(await fs.readFile(file,'utf8'));game.restore(structuredClone(persisted));}catch(e:any){if(e.code!=='ENOENT')throw e;}}
+class StateConflict extends Error{constructor(public latest:any){super('データが別サーバーで更新されました。再試行してください。');}}
+await fs.mkdir(path.dirname(file),{recursive:true});
+const history=new SaveHistory(pool,file+'.backups.json');await history.init();
+async function save(seed=false){
+ const world=JSON.parse(JSON.stringify(game.dump()));
+ if(pool){const db=await pool.connect();try{
+  await db.query('BEGIN');
+  const r=await db.query('SELECT data FROM typing_world_state WHERE id=1 FOR UPDATE');
+  const latest=r.rows[0]?.data??null;
+  if(canonical(latest)!==canonical(persisted)){if(seed&&latest){persisted=latest;game.restore(structuredClone(latest));await history.archive(latest,null,db);await db.query('COMMIT');return;}throw new StateConflict(latest);}
+  // Preserve existing saves even on the first deployment. Changed snapshots are archived atomically.
+  await history.archive(world,seed?null:persisted,db);
+  if(!seed||!latest)await db.query('INSERT INTO typing_world_state(id,data) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data',[JSON.stringify(world)]);
+  await db.query('COMMIT');if(!seed||!latest)persisted=world;
+ }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
+ else{await history.archive(world,seed?null:persisted);await fs.writeFile(file+'.tmp',JSON.stringify(world),{mode:0o600});await fs.rename(file+'.tmp',file);persisted=world;}
+}
+game.bootstrapOwner(process.env.OWNER_PASSWORD||'');await save(true);
 let queue=Promise.resolve();
 const limits=new Map<string,{n:number;until:number}>();
 function rate(key:string,max:number,ms:number){const now=Date.now();let x=limits.get(key);if(!x||x.until<now){x={n:0,until:now+ms};limits.set(key,x);}return ++x.n<=max;}
@@ -51,15 +68,15 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
    const token=String(req.headers.authorization||'').replace(/^Bearer /,'')||cookieToken(req);const identity=verifySessionToken(token);game.selectUser(auth?null:identity?.userId||null);
    if(!auth&&!game.getActiveUser()?.isActive){res.setHeader('Set-Cookie',sessionCookie('',0));json(res,401,{error:'ログインが必要です。'});return;}
    if(game.getMaintenanceState().enabled&&!maintenanceAllowed.has(method)){json(res,503,{error:'現在メンテナンス中です。プレイは停止されています。',code:'MAINTENANCE'});return;}
-   if(!auth&&game.isSchoolMode()&&game.getActiveUser()?.role==='PLAYER'&&['submitGameCenterSession','completeAdventureEncounter','startAdventure','adventureInfo','adventureAction','adventureRoom','getActiveAdventure','claimAdventureLoot','gearAction','completeLifeActivity','upgradeTownBuilding','submitPartyOrEventSession','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress','submitArcadeWord','useArcadeSkill','claimArcadeResult'].includes(method))throw Error('授業モード中は学習機能をご利用ください。');
+   if(!auth&&game.isSchoolMode()&&game.getActiveUser()?.role==='PLAYER'&&['submitGameCenterSession','completeAdventureEncounter','startAdventure','adventureInfo','adventureAction','adventureRoom','getActiveAdventure','claimAdventureLoot','gearAction','buildAction','completeLifeActivity','upgradeTownBuilding','submitPartyOrEventSession','createOnlineRoom','joinOnlineRoomByCode','startRoom','finishRoom','updateRoomProgress','submitArcadeWord','useArcadeSkill','claimArcadeResult'].includes(method))throw Error('授業モード中は学習機能をご利用ください。');
    if(!auth&&!volatile.has(method)&&!rate('write:'+identity?.userId,50,60000)){json(res,429,{error:'操作が多すぎます。'});return;}
    if(method==='submitTrainingSession'||method==='submitGameCenterSession'){const s=args[0];if(!s||!Number.isFinite(s.durationMs)||s.durationMs<1000||s.durationMs>86400000||![s.correctKeystrokes,s.missKeystrokes,s.totalKeystrokes,s.completedWords,s.maxCombo].every(n=>Number.isSafeInteger(n)&&n>=0)||s.totalKeystrokes!==s.correctKeystrokes+s.missKeystrokes||s.completedWords>s.correctKeystrokes||s.correctKeystrokes/s.durationMs>0.02||s.totalKeystrokes/s.durationMs>0.04||s.maxCombo>s.correctKeystrokes||!Number.isFinite(s.rewardMultiplier??1)||(s.rewardMultiplier??1)<0||(s.rewardMultiplier??1)>3)throw Error('スコアが不正です。');}
    if(method==='submitPartyOrEventSession'&&(!args[0]||![args[0].cpm,args[0].accuracy,args[0].score].every(n=>Number.isFinite(n)&&n>=0)||args[0].cpm>1200||args[0].accuracy>100||args[0].score>50000||typeof args[0].won!=='boolean'))throw Error('スコアが不正です。');
    if(method==='completeLifeActivity'&&(args[1]>200||args[2]>1200))throw Error('スコアが不正です。');
    if(method==='completeAdventureEncounter')throw Error('冒険の新バージョンへ更新してください。');
    if(['startAdventure','adventureAction','adventureRoom'].includes(method)&&!rate('adventure:'+identity?.userId,180,60000)){json(res,429,{error:'操作が多すぎます。'});return;}
-   const result=method==='snapshot'?null:await (game as any)[method](...args);const compact=body.compact===true&&['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure'].includes(method);const snapshot=compact?undefined:game.snapshot();if(!volatile.has(method)||method==='startAdventure'&&args[1]==='secret'||method==='leaveRoom'||method==='startRoom')await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
-  }catch(e:any){if(previous!==null)game.restore(JSON.parse(previous));json(res,400,{error:e instanceof Error?e.message:'処理に失敗しました。'});}finally{game.selectUser(null);}
+   const result=method==='snapshot'?null:method==='listPlayerBackups'?await history.list(game.backupTarget(args[0])):method==='restorePlayerBackup'?await (async()=>{const uid=game.backupTarget(args[0]);const data=await history.get(uid,args[1]);game.restorePlayerProgress(uid,data);return null;})():await (game as any)[method](...args);const compact=body.compact===true&&['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure'].includes(method);const snapshot=compact?undefined:game.snapshot();if(!volatile.has(method)||method==='startAdventure'&&args[1]==='secret'||method==='leaveRoom'||method==='startRoom')await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
+  }catch(e:any){if(e instanceof StateConflict&&e.latest){persisted=e.latest;game.restore(e.latest);}else if(previous!==null)game.restore(JSON.parse(previous));json(res,400,{error:e instanceof Error?e.message:'処理に失敗しました。'});}finally{game.selectUser(null);}
  });queue=task.catch(()=>{});await task;return;
 }
 if(req.method!=='GET'&&req.method!=='HEAD'){json(res,405,{error:'Method not allowed'});return;}

@@ -291,7 +291,7 @@ export interface GameModeMeta {
 }
 
 // ==================== PHASE 3: ONLINE ROOMS & FRIENDS ====================
-export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE' | 'TYPING_ESCAPE' | 'SPELL_DUEL' | 'TYPING_DEFENSE' | 'CHAOS_COOKING' | 'TREASURE_RACE' | 'WORLD_RAID' | 'COOP_DUNGEON';
+export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE' | 'TYPING_ESCAPE' | 'SPELL_DUEL' | 'TYPING_DEFENSE' | 'CHAOS_COOKING' | 'TREASURE_RACE' | 'WORLD_RAID' | 'COOP_DUNGEON' | 'WORD_CARD' | 'TYPING_TOWER' | 'WORD_CONQUEST' | 'TYPING_FACTORY' | 'TYPING_SHOOTER' | 'TYPING_GHOST';
 
 export interface RoomParticipant {
   id: string;
@@ -304,17 +304,19 @@ export interface RoomParticipant {
   score: number;
   cpm: number;
   avatarSkin: string;
+  cardDeck?: ArcadeAction[];
 }
 
 export type ArcadeAction = 'boost' | 'jam' | 'shield';
 export interface ArcadePlayer {
   wordIndex: number; keys: number; misses?:number; charge: number; shield: boolean; eliminated: boolean;
-  lastWordAt: number; claimed: boolean; hp?:number; damage?:number;
+  lastWordAt: number; claimed: boolean; hp?:number; damage?:number; teamId?:number; cards?:ArcadeAction[];
 }
 export interface ArcadeState {
   matchId: string; endsAt: number; serverNow: number;
   holderId?: string; fuseEndsAt?: number; event: string;
   players: Record<string, ArcadePlayer>;
+  conquestTick?:number; territories?:number[]; teamScores?:number[]; winningTeam?:number;
   team?: {progress:number;target:number;hp:number;maxHp:number;stage:number;stages:number;nextHazardAt:number;upgrades:number;cleared:boolean};
 }
 export interface OnlineRoomInfo {

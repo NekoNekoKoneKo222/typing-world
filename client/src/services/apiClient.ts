@@ -114,6 +114,7 @@ class ApiClient {
   async abandonAdventure(...args:Parameters<GameService['abandonAdventure']>):Promise<Awaited<ReturnType<GameService['abandonAdventure']>>>{return this.call('abandonAdventure',args);}
   async getActiveAdventure(...args:Parameters<GameService['getActiveAdventure']>):Promise<Awaited<ReturnType<GameService['getActiveAdventure']>>>{return this.call('getActiveAdventure',args);}
   async claimAdventureLoot(...args:Parameters<GameService['claimAdventureLoot']>):Promise<Awaited<ReturnType<GameService['claimAdventureLoot']>>>{return this.call('claimAdventureLoot',args);}
+  async buildAction(...args:Parameters<GameService['buildAction']>):Promise<Awaited<ReturnType<GameService['buildAction']>>>{return this.call('buildAction',args);}
   async gearAction(...args:Parameters<GameService['gearAction']>):Promise<Awaited<ReturnType<GameService['gearAction']>>>{return this.call('gearAction',args);}
   async completeLifeActivity(...args:Parameters<GameService['completeLifeActivity']>):Promise<Awaited<ReturnType<GameService['completeLifeActivity']>>> {return this.call('completeLifeActivity',args);}
   async upgradeTownBuilding(...args:Parameters<GameService['upgradeTownBuilding']>):Promise<Awaited<ReturnType<GameService['upgradeTownBuilding']>>> {return this.call('upgradeTownBuilding',args);}
@@ -121,6 +122,11 @@ class ApiClient {
   async giftCosmetic(...args:Parameters<GameService['giftCosmetic']>):Promise<ReturnType<GameService['giftCosmetic']>> {return this.call('giftCosmetic',args);}
   async buyOrEquipCosmetic(...args:Parameters<GameService['buyOrEquipCosmetic']>):Promise<Awaited<ReturnType<GameService['buyOrEquipCosmetic']>>> {return this.call('buyOrEquipCosmetic',args);}
   async submitPartyOrEventSession(...args:Parameters<GameService['submitPartyOrEventSession']>):Promise<Awaited<ReturnType<GameService['submitPartyOrEventSession']>>> {return this.call('submitPartyOrEventSession',args);}
+  async setCardDeck(id:string,deck:import('../../../shared/types/index.js').ArcadeAction[]):Promise<OnlineRoomInfo>{return this.call('setCardDeck',[id,deck]);}
+  async findAccounts(query:string):Promise<{userId:string;accountCode:string;displayName:string;level:number;gear:number;className:string|null}[]>{return this.call('findAccounts',[query]);}
+  async assignStudent(accountCode:string,classId:string):Promise<string>{return this.call('assignStudent',[accountCode,classId]);}
+  async listPlayerBackups(accountCode:string):Promise<{id:string;createdAt:string;level:number;gear:number;name:string}[]>{return this.call('listPlayerBackups',[accountCode]);}
+  async restorePlayerBackup(accountCode:string,id:string):Promise<void>{return this.call('restorePlayerBackup',[accountCode,id]);}
   async createClass(...args:Parameters<GameService['createClass']>):Promise<Awaited<ReturnType<GameService['createClass']>>> {return this.call('createClass',args);}
   async toggleClassActive(...args:Parameters<GameService['toggleClassActive']>):Promise<Awaited<ReturnType<GameService['toggleClassActive']>>> {return this.call('toggleClassActive',args);}
   async reissueStudentPassword(...args:Parameters<GameService['reissueStudentPassword']>):Promise<Awaited<ReturnType<GameService['reissueStudentPassword']>>> {return this.call('reissueStudentPassword',args);}

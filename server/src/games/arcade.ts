@@ -39,7 +39,7 @@ export function advanceArcade(room:OnlineRoomInfo,now=Date.now()){
   const s=a.players[p.id];if(!s||s.eliminated)continue;
   const q=room.matchQuestions![s.wordIndex%room.matchQuestions!.length];
   const length=new RomajiTypingFSM(q.reading).getDisplayState().remainingRomaji.length;
-  const wait=Math.max(900,length*60000/Math.max(80,p.cpm)+300);
+  const wait=room.playMode==='TYPING_GHOST'?length*60000/Math.max(20,p.cpm):Math.max(900,length*60000/Math.max(80,p.cpm)+300);
   if(now-s.lastWordAt>=wait){completeWord(room,p,length,now);if(room.status!=='PLAYING')break;}
  }
 }
@@ -74,5 +74,6 @@ export function arcadeLeave(room:OnlineRoomInfo,id:string,now=Date.now()){
  const a=room.arcade;if(!a||room.status!=='PLAYING')return;
  if(a.players[id])a.players[id].eliminated=true;
  if(a.holderId===id){a.holderId=nextHolder(room,id)?.id;a.fuseEndsAt=now+12000;}
- const remaining=alive(room);if(!isCoopChaos(room.playMode)&&remaining.length<=1)finish(room,remaining[0]);
+ const remaining=alive(room);if(room.playMode==='WORD_CONQUEST'){const teams=new Set(remaining.map(p=>a.players[p.id].teamId));if(teams.size===1){a.winningTeam=remaining.length?a.players[remaining[0].id].teamId:undefined;finish(room,remaining[0]);}return;}
+ if(!isCoopChaos(room.playMode)&&remaining.length<=1)finish(room,remaining[0]);
 }

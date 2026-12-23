@@ -1,4 +1,4 @@
-import {CHAOS_MODES,CHAOS_CONFIG,isChaosMode,isCoopChaos,isArcadeMode,ROOM_DURATIONS,type ChaosDifficulty} from '../../../shared/games/chaos.js';
+import {CHAOS_MODES,CHAOS_CONFIG,isChaosMode,isCoopChaos,arcadeWon,isArcadeMode,ROOM_DURATIONS,type ChaosDifficulty} from '../../../shared/games/chaos.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
 import { RomajiTypingFSM } from '../../../shared/typing/romajiEngine.js';
@@ -109,7 +109,7 @@ export class OnlineModeController {
     try{
       const reward=await apiClient.claimArcadeResult(room.id,matchId);
       if(!this.active||this.activeRoom?.id!==room.id)return;
-      this.matchResultSummary={won:isCoopChaos(room.playMode)?room.arcade?.team?.cleared===true:room.winnerId===this.myId(),rank:ranked.findIndex(p=>p.id===this.myId())+1,score:me.score,cpm:me.cpm,accuracy:Math.round(100*this.correctKeys/Math.max(1,this.correctKeys+this.missKeys)*10)/10,coins:reward.coins,exp:reward.exp,specialReward:reward.specialReward};
+      this.matchResultSummary={won:arcadeWon(room,this.myId()??''),rank:ranked.findIndex(p=>p.id===this.myId())+1,score:me.score,cpm:me.cpm,accuracy:Math.round(100*this.correctKeys/Math.max(1,this.correctKeys+this.missKeys)*10)/10,coins:reward.coins,exp:reward.exp,specialReward:reward.specialReward};
       await this.cb.onProfileUpdated();
     }catch(err){this.errorMsg=err instanceof Error?err.message:'報酬取得に失敗しました。';}
     finally{this.arcadeFinishing=false;if(this.active)this.render();}
@@ -416,22 +416,23 @@ export class OnlineModeController {
       setTypingSpans(elR, [['romaji-done',d.typedRomaji],['romaji-next',next],['romaji-todo',rest]]);
     }
     if(this.isArcade()&&this.activeRoom.arcade){
-      const a=this.activeRoom.arcade,me=this.arcadePlayer(),mode=this.activeRoom.playMode,bomb=mode==='PARTY_BOMB',duel=mode==='SPELL_DUEL',treasure=mode==='TREASURE_RACE',t=a.team;
+      const a=this.activeRoom.arcade,me=this.arcadePlayer(),mode=this.activeRoom.playMode,bomb=mode==='PARTY_BOMB',duel=mode==='SPELL_DUEL'||mode==='WORD_CARD',treasure=mode==='TREASURE_RACE',t=a.team;
       const fuse=Math.max(0,Math.ceil(((a.fuseEndsAt??0)-a.serverNow-(Date.now()-this.arcadeReceivedAt))/1000));
       const holder=this.activeRoom.participants.find(p=>p.id===a.holderId);
       if(elT)elT.textContent=bomb?`爆発まで ${fuse}秒 • ${holder?.displayName??''} • 残り ${Math.ceil(this.timeLeftSec)}秒`:`残り ${Math.ceil(this.timeLeftSec)}秒 • スキル ${me?.charge??0}/2`;
       const msg=this.overlay.querySelector('#arcade-event');if(msg)msg.textContent=me?.eliminated?'脱落！ 試合を観戦中':this.errorMsg||(this.arcadePending?'送信中…':a.event);
-      const team=this.overlay.querySelector('#arcade-team');
+      const team=this.overlay.querySelector<HTMLElement>('#arcade-team');
+      if(team&&mode==='WORD_CONQUEST'){team.hidden=false;team.textContent='🔴 赤 '+(a.teamScores?.[0]??0)+' vs 🔵 青 '+(a.teamScores?.[1]??0)+' ｜ '+a.territories?.map(x=>x===0?'🔴':x===1?'🔵':'⚪').join(' ');}
       if(team&&t){
-        const goal=mode==='CHAOS_COOKING'?'料理':mode==='TYPING_ESCAPE'?'解錠':mode==='WORLD_RAID'?'ボス討伐':'討伐';
+        const goal=mode==='CHAOS_COOKING'?'料理':mode==='TYPING_ESCAPE'?'解錠':mode==='WORLD_RAID'?'ボス討伐':mode==='TYPING_TOWER'?'建築':mode==='TYPING_FACTORY'?'出荷':'討伐';
         const hpLabel=mode==='TYPING_ESCAPE'?'安全度':mode==='CHAOS_COOKING'?'厨房状態':'チームHP';
         const hazard=Math.max(0,Math.ceil((t.nextHazardAt-a.serverNow-(Date.now()-this.arcadeReceivedAt))/1000));
-        team.innerHTML=`<div class="chaos-team-line"><strong>${goal} ${t.progress}/${t.target}${t.stages>1?'　ステージ '+t.stage+'/'+t.stages:''}</strong><span>${mode==='TYPING_DEFENSE'?'砲台 Lv.'+(t.upgrades+1):''}</span></div><div class="arcade-progress"><i style="width:${Math.round(t.progress/t.target*100)}%"></i></div><div class="chaos-team-line"><span>${hpLabel} ${t.hp}/${t.maxHp}</span><span>次の危険まで ${hazard}秒</span></div><div class="arcade-progress chaos-danger"><i style="width:${Math.round(t.hp/t.maxHp*100)}%"></i></div>`;
+        team.innerHTML=`<div class="chaos-team-line"><strong>${goal} ${t.progress}/${t.target}${t.stages>1?'　ステージ '+t.stage+'/'+t.stages:''}</strong><span>${(mode==='TYPING_DEFENSE'||mode==='TYPING_FACTORY')?'設備 Lv.'+(t.upgrades+1):''}</span></div><div class="arcade-progress"><i style="width:${Math.round(t.progress/t.target*100)}%"></i></div><div class="chaos-team-line"><span>${hpLabel} ${t.hp}/${t.maxHp}</span><span>次の危険まで ${hazard}秒</span></div><div class="arcade-progress chaos-danger"><i style="width:${Math.round(t.hp/t.maxHp*100)}%"></i></div>`;
       }
-      this.overlay.querySelectorAll<HTMLButtonElement>('[data-arcade-action]').forEach(b=>b.disabled=!me?.charge||!!this.arcadePending||!!me?.eliminated||(b.dataset.arcadeAction==='shield'&&me.shield)||b.dataset.arcadeAction==='boost'&&mode==='TYPING_DEFENSE'&&(t?.upgrades??0)>=3);
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-arcade-action]').forEach(b=>b.disabled=!me?.charge||!!this.arcadePending||!!me?.eliminated||(b.dataset.arcadeAction==='shield'&&me.shield)||mode==='WORD_CARD'&&!me?.cards?.includes(b.dataset.arcadeAction as ArcadeAction)||b.dataset.arcadeAction==='boost'&&(mode==='TYPING_DEFENSE'||mode==='TYPING_FACTORY')&&(t?.upgrades??0)>=3);
       const sig=this.activeRoom.participants.map(p=>p.id+':'+p.progress+':'+p.score+':'+a.players[p.id]?.eliminated+':'+a.players[p.id]?.shield+':'+a.players[p.id]?.hp).join('|')+a.holderId;
       if(elB&&(elB!==this.boardElement||sig!==this.boardSignature)){this.boardElement=elB;this.boardSignature=sig;
-        elB.innerHTML=this.activeRoom.participants.map(p=>`<div class="arcade-player ${p.id===a.holderId?'has-bomb':''} ${a.players[p.id]?.eliminated?'eliminated':''}"><strong>${p.id===a.holderId?'💣 ':''}${a.players[p.id]?.shield?'🛡 ':''}${escapeHtml(p.displayName)}${p.id===this.myId()?' (自分)':''}</strong><span>${bomb?(a.players[p.id]?.eliminated?'脱落':'生存'):duel?'HP '+(a.players[p.id]?.hp??0):treasure?'💎 '+p.score:t?'入力 '+(a.players[p.id]?.wordIndex??0):Math.round(p.progress)+'%'}</span>${bomb||treasure||t?'':`<div class="arcade-progress"><i style="width:${Math.round(p.progress)}%"></i></div>`}</div>`).join('');
+        elB.innerHTML=this.activeRoom.participants.map(p=>`<div class="arcade-player ${p.id===a.holderId?'has-bomb':''} ${a.players[p.id]?.eliminated?'eliminated':''}"><strong>${p.id===a.holderId?'💣 ':''}${a.players[p.id]?.shield?'🛡 ':''}${escapeHtml(p.displayName)}${p.id===this.myId()?' (自分)':''}</strong><span>${bomb?(a.players[p.id]?.eliminated?'脱落':'生存'):duel?'HP '+(a.players[p.id]?.hp??0):treasure?'💎 '+p.score:mode==='WORD_CONQUEST'?((a.players[p.id]?.teamId===0?'🔴 赤':'🔵 青')+' 貢献 '+p.score):mode==='TYPING_GHOST'?p.score+'文字':t?'入力 '+(a.players[p.id]?.wordIndex??0):Math.round(p.progress)+'%'}</span>${bomb||treasure||t?'':`<div class="arcade-progress"><i style="width:${Math.round(p.progress)}%"></i></div>`}</div>`).join('');
       }
       return;
     }
@@ -573,6 +574,7 @@ export class OnlineModeController {
             </div>
           </div>
 
+          ${r.playMode==='WORD_CARD'&&r.status!=='PLAYING'?`<form id="card-deck" class="tw-settings"><strong>デッキ編集（3枚）</strong>${(r.participants.find(p=>p.id===this.myId())?.cardDeck??['boost','shield','jam']).map((card,i)=>`<select class="form-input" data-deck-slot="${i}">${[['boost','攻撃'],['shield','防御'],['jam','治療']].map(([v,label])=>`<option value="${v}" ${card===v?'selected':''}>${label}</option>`).join('')}</select>`).join('')}<button class="rpg-btn" type="submit">デッキ保存</button></form>`:''}
           ${
             this.matchFinished && this.matchResultSummary
               ? `
@@ -828,6 +830,7 @@ export class OnlineModeController {
       });
     });
 
+    this.overlay.querySelector('#card-deck')?.addEventListener('submit',async e=>{e.preventDefault();if(!this.activeRoom)return;const deck=Array.from(this.overlay.querySelectorAll<HTMLSelectElement>('[data-deck-slot]')).map(x=>x.value as ArcadeAction);try{this.activeRoom=await apiClient.setCardDeck(this.activeRoom.id,deck);this.errorMsg='';}catch(err){this.errorMsg=String(err);}this.render();});
     this.overlay.querySelector('#btn-bot-fill')?.addEventListener('click',async()=>{const r=this.activeRoom;if(!r)return;try{this.activeRoom=await apiClient.setRoomBotFill(r.id,r.botFill===false);this.render();}catch(err){this.errorMsg=String(err);this.render();}});
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-remove-bot]').forEach(b=>b.addEventListener('click',async()=>{const r=this.activeRoom;if(!r)return;try{this.activeRoom=await apiClient.removeBotFromRoom(r.id,b.dataset.removeBot!);this.render();}catch(err){this.errorMsg=String(err);this.render();}}));
     this.overlay.querySelector('#btn-add-bot')?.addEventListener('click', async () => {

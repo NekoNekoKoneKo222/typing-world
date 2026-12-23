@@ -1,9 +1,10 @@
+import {JOBS,ELEMENTS,TALENTS,RUNES,GEMS,PET_MONSTERS,type Job,type Element,type Talent,type Rune,type Gem,type BattlePet} from '../../shared/loot/strategy.js';
 import {createAdventure,advanceAdventure,performAdventureAction,chooseDungeonRoom,type AdventureRun} from './games/adventure.js';
 import {rollGear,storeGear,secretGear,INVENTORY_LIMIT,rerollGearAffix} from './games/loot.js';
-import {emptyLoot,statsForLoot,SLOTS,salvageValue,upgradeCost,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_REWARD,type AdventureDifficulty,type GearSlot,type LootReceipt,type AdventureMode,type AdventureSkill,type DungeonChoice} from '../../shared/loot/gear.js';
+import {emptyLoot,statsForLoot,SLOTS,RARITIES,salvageValue,upgradeCost,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_REWARD,type AdventureDifficulty,type GearSlot,type LootReceipt,type AdventureMode,type AdventureSkill,type DungeonChoice} from '../../shared/loot/gear.js';
 import {RomajiTypingFSM} from '../../shared/typing/romajiEngine.js';
 import {isArcade,initArcade,advanceArcade,arcadeWord,arcadeAction,arcadeLeave} from './games/arcade.js';
-import {isChaosMode,isCoopChaos,CHAOS_CONFIG,ROOM_DURATIONS,CHAOS_DIFFICULTIES,type ChaosDifficulty} from '../../shared/games/chaos.js';
+import {isChaosMode,isCoopChaos,arcadeWon,CHAOS_CONFIG,ROOM_DURATIONS,CHAOS_DIFFICULTIES,type ChaosDifficulty} from '../../shared/games/chaos.js';
 import {chaosQuestions} from './games/chaos.js';
 import type {ArcadeAction} from '../../shared/types/index.js';
 import { unlockEvolution } from '../../shared/constants/evolution.js';
@@ -273,10 +274,15 @@ export class GameService {
     return this.reloadRevision;
   }
 
+  private uniqueName(name:string,except?:string):void {
+    const key=(v:string)=>v.normalize('NFKC').trim().toLowerCase();
+    if([...this.users.values()].some(u=>u.userId!==except&&key(u.profile.displayName)===key(name)))throw Error('この表示名は登録済みです。元のアカウントにログインするか、別の表示名を選んでください。');
+  }
   public changeDisplayName(rawDisplayName:string): UserProfile {
     const u=this.requireRole('PLAYER');
     const check=validateDisplayName(rawDisplayName);
     if(!check.valid)throw new Error(check.error||'表示名が正しくありません。');
+    if(check.sanitized!==u.profile.displayName)this.uniqueName(check.sanitized,u.userId);
     u.profile.displayName=check.sanitized;
     for(const room of this.rooms.values()){
       for(const participant of room.participants){
@@ -308,6 +314,7 @@ export class GameService {
       throw new Error('このクラスIDは現在無効化されています。');
     }
 
+    this.uniqueName(nameCheck.sanitized);
     let accountCode = generateAccountCode();
     while ([...this.users.values()].some(u=>u.accountCode===accountCode)) accountCode=generateAccountCode();
     const userId = randomUUID();
@@ -731,7 +738,7 @@ export class GameService {
       id: `room-${randomUUID()}`,
       roomCode: code,
       name: name.trim().slice(0, 24) || `${user.profile.displayName}のルーム`,
-      isPublic,
+      isPublic:playMode==='TYPING_GHOST'?false:isPublic,
       playMode,
       maxPlayers: clampedMax,
       durationSec: durationSec||undefined, difficulty,
@@ -765,6 +772,7 @@ export class GameService {
     if (!room) {
       throw new Error(`ルームコード「${norm}」が見つかりません。`);
     }
+    if(room.playMode==='TYPING_GHOST'&&room.hostId!==user.userId)throw Error('ゴーストはソロ専用です。');
     if (room.status === 'PLAYING') throw new Error('試合中です。');
     if (!room.participants.some((p) => p.id === user.userId)) {
       if (room.participants.length >= room.maxPlayers) {
@@ -812,6 +820,10 @@ export class GameService {
     return room;
   }
 
+  public setCardDeck(id:string,deck:ArcadeAction[]):OnlineRoomInfo {
+    const r=this.roomInfo(id);if(r.playMode!=='WORD_CARD'||r.status==='PLAYING'||!Array.isArray(deck)||deck.length!==3||!deck.every(c=>['boost','shield','jam'].includes(c)))throw Error('デッキは3枚のカードを選んでください。');
+    r.participants.find(p=>p.id===this.activeUserId)!.cardDeck=[...deck];return r;
+  }
   public removeBotFromRoom(id:string,botId:string):OnlineRoomInfo{
     const r=this.roomInfo(id);if(r.hostId!==this.activeUserId||r.status==='PLAYING')throw Error('ホストのみ待機中に変更できます。');
     r.participants=r.participants.filter(p=>!p.isBot||p.id!==botId);return r;
@@ -878,6 +890,8 @@ export class GameService {
     if(previous?.phase==='fight'&&now-previous.startedAt<750)throw Error('少し待って再試行してください。');
     const rank=DIFFICULTIES.indexOf(difficulty),loot=prog.loot!;
     if(rank<0||rank>Math.max(1,((loot.difficultyClears??{})[areaId]??0)+1))throw Error('前の難易度のボスを討伐してください。');
+    if(mode==='abyss'&&((loot.difficultyClears??{})[areaId]??0)<9)throw Error('このエリアのIMPOSSIBLEボスを討伐してください。');
+    if(mode==='abyss'&&difficulty!=='IMPOSSIBLE')throw Error('THE ABYSSはIMPOSSIBLE専用です。');
     if(mode==='secret'&&(loot.secretTickets??0)<1)throw Error('アーケード3連勝の挑戦権が必要です。');
     const r=createAdventure(areaId,mode,statsForLoot(loot),now,difficulty);
     if(mode==='secret')loot.secretTickets=(loot.secretTickets??0)-1;this.adventureRuns.set(user.userId,r);return r;
@@ -896,6 +910,11 @@ export class GameService {
     const tier=WORLD_AREAS.findIndex(a=>a.id===run.areaId),boss=run.isBoss;
     const rank=DIFFICULTIES.indexOf(run.difficulty??'NORMAL'),factor=DIFFICULTY_REWARD[rank];
     if(run.mode==='boss'){const clears=loot.difficultyClears??={};clears[run.areaId]=Math.max(clears[run.areaId]??0,rank);}
+    const mastery=loot.mastery??={};mastery[run.stats.weapon]=(mastery[run.stats.weapon]??0)+run.fights;
+    if(run.mode==='bossrush'&&run.fights===10)loot.bossRushClears=(loot.bossRushClears??0)+1;
+    if(run.mode==='abyss')loot.bestAbyss=Math.max(loot.bestAbyss??0,run.fights);
+    if(run.mode==='tamer'){const pet=PET_MONSTERS[Math.min(3,Math.floor(rank/3))];const pets=loot.battlePets??={slime:1};pets[pet]=Math.min(10,(pets[pet]??0)+1);}
+    if(boss)loot.bossTokens=(loot.bossTokens??0)+Math.max(1,rank+1);
     if(run.mode==='secret')loot.secretBossWins=(loot.secretBossWins??0)+1;
     for(const [name,count] of Object.entries(run.killCounts??{})){const kills=loot.enemyKills??={};kills[name]=(kills[name]??0)+count;}
     const duration=Math.max(1000,run.serverNow-run.startedAt);
@@ -903,16 +922,36 @@ export class GameService {
     const reward=await this.completeAdventureEncounter(run.areaId as WorldAreaId,boss,Math.min(1200,Math.round(run.correct*60000/duration)),accuracy);
     const dungeon=run.rooms>1;
     const count=Math.min(24,Math.ceil(((boss?2:1)+run.treasures+run.eliteWins+(run.mode==='endless'?Math.floor((run.room-1)/2):dungeon?Math.floor(run.rooms/2):0))*Math.sqrt(factor)));
+    if(run.mode==='abyss')loot.bestAbyss=Math.max(loot.bestAbyss??0,run.room-1);
     if(run.mode==='endless')loot.bestEndlessFloor=Math.max(loot.bestEndlessFloor??0,run.room-1);
     const generated=Array.from({length:count},()=>rollGear(tier+Math.floor(rank/2),boss,run.secretName??run.areaId,undefined,undefined,undefined,rank));
     if(run.mode==='secret')generated.unshift(rollGear(tier+rank,true,run.secretName??'裏ボス',undefined,{id:'secret-'+run.secretName,name:(run.secretName??'裏ボス')+'の遺産',slot:'weapon',weapon:run.secretName==='CHRONOS DRAGON'?'book':run.secretName==='NEKO GOD'?'dual':'greatsword'},'SECRET',rank));
     generated.unshift(...secretGear(loot,run,tier,progress.defeatedBosses.length>=8));
+    if(rank>=4)for(const item of generated){if(item.rarity!=='COMMON'&&Math.random()<.08)item.cursed=true;}
     const stored=storeGear(loot,generated);const shards=Math.ceil((1+(boss?2:0)+run.eliteWins)*factor*(run.modifier==='黄金郷'?1.5:1));loot.shards+=shards;loot.victories++;if(boss)loot.bossVictories++;if(dungeon)loot.dungeonClears++;loot.highestTier=Math.max(loot.highestTier,tier+1);
     const extra=Math.max(0,Math.floor(reward.materialQty*(run.stats.materialMult+(run.stats.affixes.fortune??0)/100))-reward.materialQty);
     progress.life.materials[reward.materialId]+=extra;
     this.growPet(user,run.correct,accuracy,duration);
     this.recordLearning(user,'ADVENTURE',Math.min(1200,Math.round(run.correct*60000/duration)),Number(accuracy.toFixed(1)),duration,run.fights);
     return loot.lastReceipt={runId:id,coins:reward.coins,exp:reward.exp,materialId:reward.materialId,materialQty:reward.materialQty+extra,items:stored.kept,overflowShards:stored.overflowShards,shards,message:'冒険クリア！'};
+  }
+  public buildAction(action:string,value:string,extra=''){
+    this.requireRole('PLAYER');const loot=this.getWorldProgress().loot!;
+    const active=this.adventureRuns.get(this.activeUserId!);if(active?.phase==='fight'||active?.phase==='choice')throw Error('戦闘中はビルドを変更できません。');
+    if(action==='job'&&JOBS.includes(value as Job))loot.job=value as Job;
+    else if(action==='element'&&ELEMENTS.includes(value as Element))loot.element=value as Element;
+    else if(action==='rune'&&RUNES.includes(value as Rune)){if(value!=='none'&&loot.victories<3)throw Error('3勝でルーンを解放');loot.rune=value as Rune;}
+    else if(action==='talent'&&TALENTS.includes(value as Talent)){const t=loot.talents??={};const n=t[value as Talent]??0;const total=Object.values(t).reduce((a,b)=>a+b,0);if(n>=5||total>=Math.floor(loot.victories/3)+(loot.prestige??0)*2)throw Error('スキルポイント不足');t[value as Talent]=n+1;}
+    else if(action==='pet'&&PET_MONSTERS.includes(value as BattlePet)){if(value!=='slime'&&!(loot.battlePets?.[value as BattlePet]))throw Error('未捕獲');loot.battlePet=value as BattlePet;}
+    else if(action==='resetTalent')loot.talents={};
+    else if(action==='prestige'){if(loot.victories<100*((loot.prestige??0)+1)||(loot.prestige??0)>=5)throw Error('転生条件：100勝ごと');loot.prestige=(loot.prestige??0)+1;loot.talents={};}
+    else if((action==='savePreset'||action==='loadPreset')&&['1','2','3'].includes(value)){const presets=loot.presets??={};if(action==='savePreset')presets[value]={job:loot.job??'adventurer',element:loot.element??'none',rune:loot.rune??'none',equipped:{...loot.equipped}};else{const p=presets[value];if(!p)throw Error('未保存');loot.job=p.job;loot.element=p.element;loot.rune=p.rune;loot.equipped={};for(const slot of SLOTS){const id=p.equipped[slot];if(loot.items.some(x=>x.id===id&&x.slot===slot))loot.equipped[slot]=id;}}}
+    else if(action==='exchange'){if((loot.bossTokens??0)<15)throw Error('ボス素材15個が必要です');if(loot.items.length>=INVENTORY_LIMIT)throw Error('装備枠がいっぱい');loot.bossTokens!-=15;storeGear(loot,[rollGear(Math.max(1,loot.highestTier-1),true,'ボス素材交換',undefined,undefined,'LEGENDARY')]);}
+    else if(action==='fusion'){const a=loot.items.find(x=>x.id===value),b=loot.items.find(x=>x.id===extra);if(!a||!b||a===b||a.slot!==b.slot||a.rarity!==b.rarity||[a,b].some(x=>x.locked||Object.values(loot.equipped).includes(x.id)))throw Error('同スロット・同レアの未装備2個が必要');const i=RARITIES.indexOf(a.rarity);if(i>=RARITIES.length-1||loot.shards<10)throw Error('合成不可または素材不足');loot.shards-=10;loot.items=loot.items.filter(x=>x!==a&&x!==b);storeGear(loot,[rollGear(Math.max(0,Math.floor((Math.max(a.level,b.level)-1-i)/3)),false,'装備合成',undefined,{id:a.template,name:a.name,slot:a.slot,weapon:a.weapon,set:a.set},RARITIES[i+1])]);}
+    else if(action==='gem'&&GEMS.includes(extra as Gem)){const item=loot.items.find(x=>x.id===value);if(!item||item.locked||loot.shards<12)throw Error('素材12個が必要');loot.shards-=12;item.gem=extra as Gem;}
+    else if(action==='evolve'){const item=loot.items.find(x=>x.id===value);if(!item||item.locked||!item.awakened||item.evolved||(loot.bossTokens??0)<10)throw Error('覚醒済み装備とボス素材10個が必要');loot.bossTokens!-=10;item.evolved=true;}
+    else throw Error('不正なビルド操作');
+    return loot;
   }
   public gearAction(action:'equip'|'unequip'|'lock'|'salvage'|'upgrade'|'reroll'|'awaken',id:string,affixIndex=0){
     this.requireRole('PLAYER');const loot=this.getWorldProgress().loot!;
@@ -1190,6 +1229,39 @@ export class GameService {
     return info;
   }
 
+  public assignStudent(accountCode:string,classId:string):string {
+    const actor=this.requireRole('TEACHER');
+    const target=[...this.users.values()].find(u=>u.accountCode.toUpperCase()===accountCode.trim().toUpperCase());
+    const cls=this.classes.get(classId);
+    if(!target||target.role!=='PLAYER'||!target.isActive||!cls||!cls.isActive||!this.canManageClass(cls))throw Error('有効な生徒ID・管理可能なクラスを指定してください。');
+    if(!hasRolePermission(actor.role,'ADMIN')&&target.profile.classId&&target.profile.classId!==cls.id&&!this.canManageUser(target))throw Error('他の先生のクラスからは移動できません。');
+    for(const c of this.classes.values()){c.memberIds=c.memberIds.filter(id=>id!==target.userId);c.memberCount=c.memberIds.length;}
+    cls.memberIds.push(target.userId);cls.memberCount=cls.memberIds.length;
+    target.profile.classId=cls.id;target.profile.className=cls.name;
+    return target.profile.displayName;
+  }
+  public findAccounts(query:string){
+    this.requireRole('ADMIN');
+    const key=query.trim().normalize('NFKC').toLowerCase();if(key.length<2||key.length>64)throw Error('表示名またはアカウントIDを入力してください。');
+    return [...this.users.values()].filter(u=>this.canManageUser(u)&&(u.profile.displayName.normalize('NFKC').toLowerCase().includes(key)||u.accountCode.toLowerCase().includes(key))).sort((a,b)=>b.profile.level-a.profile.level).slice(0,50).map(u=>({userId:u.userId,accountCode:u.accountCode,displayName:u.profile.displayName,level:u.profile.level,gear:this.worldProgressByUser.get(u.userId)?.loot?.items.length??0,className:u.profile.className}));
+  }
+  public backupTarget(accountCode:string):string {
+    this.requireRole('ADMIN');
+    const target=[...this.users.values()].find(u=>u.accountCode.toUpperCase()===accountCode.trim().toUpperCase());
+    if(!target||!this.canManageUser(target))throw Error('対象アカウントの管理権限がありません。');
+    return target.userId;
+  }
+  public restorePlayerProgress(uid:string,backup:{profile:UserProfile;stats:TypingStatsSummary;progress:PlayerWorldProgress|null}):void {
+    this.requireRole('ADMIN');
+    const target=this.users.get(uid);
+    if(!target||!this.canManageUser(target)||backup.profile.userId!==uid)throw Error('対象アカウントの管理権限がありません。');
+    if(this.adventureRuns.get(uid)?.phase==='fight'||[...this.rooms.values()].some(r=>r.status==='PLAYING'&&r.participants.some(p=>p.id===uid)))throw Error('対象プレイヤーがプレイ中です。終了後に復元してください。');
+    const {userId,accountCode,displayName,role,classId,className}=target.profile;
+    target.profile={...structuredClone(backup.profile),userId,accountCode,displayName,role,classId,className};
+    target.stats=structuredClone(backup.stats);
+    if(backup.progress)this.worldProgressByUser.set(uid,structuredClone(backup.progress));else this.worldProgressByUser.set(uid,createDefaultWorldProgress());
+    this.adventureRuns.delete(uid);
+  }
   public toggleClassActive(classId: string): ClassRoomInfo {
     this.requireRole('TEACHER');
     const cls = this.classes.get(classId);
@@ -1328,7 +1400,9 @@ export class GameService {
     const r=this.roomInfo(id); if(r.hostId!==this.activeUserId) throw new Error('ホストのみ開始できます。'); if(r.status==='PLAYING') return r;
     if(isArcade(r)){
       if(r.arcade&&r.status==='FINISHED'&&!isCoopChaos(r.playMode))for(const p of r.participants){if(!p.isBot&&!r.arcade.players[p.id]?.claimed){const loot=this.worldProgressByUser.get(p.id)?.loot;if(loot)loot.arcadeStreak=0;}}
+      if(r.playMode==='TYPING_GHOST'){r.participants=r.participants.filter(p=>!p.isBot);if(r.participants.length===1){this.addBotToRoom(id);const bot=r.participants.find(p=>p.isBot)!;bot.displayName='自己ベスト・ゴースト';bot.cpm=Math.max(20,Math.min(1200,this.getActiveUser()!.stats.bestCpm||150));}}
       if(r.participants.length<2){if(r.botFill===false)throw Error('2人以上必要です。BOT補充を有効にするか友達を招待してください。');this.addBotToRoom(id);}
+      if(r.playMode==='WORD_CONQUEST'&&r.participants.length%2!==0){if(r.botFill===false||r.participants.length>=r.maxPlayers)throw Error('陣取りは同人数の2チームで遊べるよう偶数人必要です。');this.addBotToRoom(id);}
       const custom=isChaosMode(r.playMode)?chaosQuestions(r.playMode):null;
       const pool=this.getQuestions('WORD',{}).filter(q=>{const len=new RomajiTypingFSM(q.reading).getDisplayState().remainingRomaji.length;return len>=3&&len<=(r.playMode==='PARTY_BOMB'?9:16);});
       initArcade(r,custom??(pool.length?pool:this.getQuestions('WORD',{})).slice(0,28));return r;
@@ -1357,7 +1431,7 @@ export class GameService {
     const r=this.roomInfo(id),p=r.participants.find(p=>p.id===this.activeUserId),a=r.arcade;
     if(!a||a.matchId!==matchId||!p||r.status!=='FINISHED')throw Error('試合が完了していません。');
     const s=a.players[p.id];if(!s||s.claimed)throw Error('受取済みです。');let specialReward='';
-    const won=isCoopChaos(r.playMode)?a.team?.cleared===true:r.winnerId===p.id;const played=s.keys>0;
+    const won=arcadeWon(r,p.id);const played=s.keys>0;
     const result=played?await this.submitPartyOrEventSession({label:r.playMode,score:Math.min(50000,p.score),cpm:p.cpm,accuracy:100*s.keys/Math.max(1,s.keys+(s.misses??0)),won,isOnlineRoom:true}):{coins:0,exp:0,eventPoints:0,leveledUp:false};
     if(played){
       const prog=this.getWorldProgress();

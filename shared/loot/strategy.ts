@@ -1,0 +1,24 @@
+export const JOBS=['adventurer','knight','mage','assassin','priest','summoner','berserker'] as const;
+export type Job=typeof JOBS[number];
+export const JOB_LABEL:Record<Job,string>={adventurer:'冒険者（基本）',knight:'騎士',mage:'魔導士',assassin:'暗殺者',priest:'神官',summoner:'召喚士',berserker:'狂戦士'};
+export const JOB_DESC:Record<Job,string>={adventurer:'標準',knight:'防御+6・反撃強化',mage:'強魔法+25%',assassin:'通常攻撃+20%・短い問題',priest:'回復+15・HP+20',summoner:'召喚の攻撃回数増加',berserker:'低HP時に攻撃強化'};
+export const ELEMENTS=['none','fire','ice','thunder','wind','earth','light','dark','time','error'] as const;
+export type Element=typeof ELEMENTS[number];
+export const ELEMENT_LABEL:Record<Element,string>={none:'無属性',fire:'炎・追撃',ice:'氷・鈍化',thunder:'雷・連鎖',wind:'風・遅延',earth:'地・BREAK',light:'光・回復',dark:'闇・吸収',time:'時空・停止',error:'ERROR・変化'};
+export const TALENTS=['attack','guard','magic','support'] as const;
+export type Talent=typeof TALENTS[number];
+export const TALENT_LABEL:Record<Talent,string>={attack:'武技',guard:'守護',magic:'魔術',support:'支援'};
+export const RUNES=['none','blast','ward','restoration','focus'] as const;
+export type Rune=typeof RUNES[number];
+export const RUNE_LABEL:Record<Rune,string>={none:'未装着',blast:'範囲魔法強化',ward:'防御反撃強化',restoration:'回復強化',focus:'充填加速'};
+export const GEMS=['ruby','sapphire','emerald'] as const;
+export type Gem=typeof GEMS[number];
+export const GEM_LABEL:Record<Gem,string>={ruby:'ルビー・攻撃+12',sapphire:'サファイア・防御+3',emerald:'エメラルド・HP+20'};
+export const PET_MONSTERS=['slime','bat','golem','dragon'] as const;
+export type BattlePet=typeof PET_MONSTERS[number];
+export const PET_LABEL:Record<BattlePet,string>={slime:'スライム',bat:'コウモリ',golem:'ゴーレム',dragon:'小竜'};
+export const ENEMY_KINDS=['split','mimic','mirror','clock','barrier','berserk','glitch','eater','king'] as const;
+export type EnemyKind=typeof ENEMY_KINDS[number];
+export const ENEMY_LABEL:Record<EnemyKind,string>={split:'分裂スライム',mimic:'ミミック',mirror:'ミラーナイト',clock:'タイムゴーレム',barrier:'バリアウィザード',berserk:'バーサーカー',glitch:'グリッチファントム',eater:'ワードイーター',king:'キングスライム'};
+export interface BuildPreset{job:Job;element:Element;rune:Rune;equipped:Record<string,string>;}
+export const SPECIAL_SKILLS=['dodge','summon','charge'] as const;

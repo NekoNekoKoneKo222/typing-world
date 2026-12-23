@@ -949,3 +949,4 @@ html,body,#app-overlay,#app-overlay *{touch-action:manipulation;-webkit-tap-high
 .enemy-target.selected{border:2px solid #fbbf24;background:#35304a}
 .enemy-target:disabled{opacity:.55}.enemy-target .arcade-progress i{background:#f87171}.enemy-target small{font-size:11px}
 .word-build-title{font-size:12px;font-weight:700;color:#fbbf24;margin-top:6px}.word-build .rpg-btn{display:flex;flex-direction:column;gap:4px;align-items:center;white-space:normal}.word-build-hint{font-size:11px;color:#a7f3d0;line-height:1.35}
+.build-panel{display:grid;gap:9px;border:1px solid #64748b;border-radius:8px;padding:12px;margin:12px 0;background:#17213b}.build-panel>label{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.build-panel select{max-width:100%}.build-panel .gear-actions{flex-wrap:wrap}
