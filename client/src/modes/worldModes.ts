@@ -1,4 +1,4 @@
-import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_REWARD,type AdventureDifficulty,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
+import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_REWARD,DIFFICULTY_ATTACK,DIFFICULTY_INTERVAL,DIFFICULTY_BURST,DIFFICULTY_PROMPT,type AdventureDifficulty,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { petLevel, petAffinity } from '../../../shared/constants/evolution.js';
 import { setTypingSpans } from '../services/typingHud.js';
@@ -70,7 +70,7 @@ export class WorldModesController {
     const hp=this.overlay.querySelector('#adv-hero-hp');if(hp)hp.textContent='HP '+r.heroHp+'/'+r.maxHp;
     if(!r.enemies?.some(e=>e.id===this.advTarget&&e.hp>0))this.advTarget=r.enemies?.find(e=>e.hp>0)?.id??'';
     const list=this.overlay.querySelector('#adv-enemy-list');
-    if(list){list.innerHTML=(r.enemies??[]).map((e,i)=>`<button class="enemy-target ${this.advTarget===e.id?'selected':''}" data-target="${e.id}" ${e.hp<=0||this.advPending||this.advRaw?'disabled':''}><strong>${i+1}. ${escapeHtml(e.name)}</strong><small>${e.role==='healer'?'回復役':e.role==='tank'?'重装':e.role==='striker'?'強襲':e.role==='boss'?'BOSS':'敵'} · HP ${e.hp}/${e.maxHp}</small><div class="arcade-progress"><i style="width:${100*e.hp/e.maxHp}%"></i></div><small>${e.hp>0?'行動まで '+(Math.max(0,e.nextAttackAt-now)/1000).toFixed(1)+'秒':'撃破済み'}</small></button>`).join('');list.querySelectorAll<HTMLButtonElement>('[data-target]').forEach(b=>b.onclick=()=>{if(!this.advRaw&&!this.advPending){this.advTarget=b.dataset.target!;this.updateAdventureHud();this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();}});}
+    if(list){list.innerHTML=(r.enemies??[]).map((e,i)=>`<button class="enemy-target ${this.advTarget===e.id?'selected':''}" data-target="${e.id}" ${e.hp<=0||this.advPending||this.advRaw?'disabled':''}><strong>${i+1}. ${escapeHtml(e.name)}</strong><small>${e.role==='healer'?'回復役':e.role==='tank'?'重装':e.role==='striker'?'強襲':e.role==='boss'?'BOSS':'敵'} · HP ${e.hp}/${e.maxHp}</small><div class="arcade-progress"><i style="width:${100*e.hp/e.maxHp}%"></i></div><small>${e.role==='healer'?'回復役':'攻撃力 '+e.attackPower+'・'+e.hitsPerBurst+'連撃（残り '+e.hitsRemaining+'）'}</small><small>${e.hp>0?'行動まで '+(Math.max(0,e.nextAttackAt-now)/1000).toFixed(1)+'秒':'撃破済み'}</small></button>`).join('');list.querySelectorAll<HTMLButtonElement>('[data-target]').forEach(b=>b.onclick=()=>{if(!this.advRaw&&!this.advPending){this.advTarget=b.dataset.target!;this.updateAdventureHud();this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();}});}
     const enemy=this.overlay.querySelector('#adv-enemy-hp');if(enemy)enemy.textContent='敵HP '+r.enemyHp+'/'+r.enemyMaxHp;
     const heroBar=this.overlay.querySelector<HTMLElement>('#adv-hero-bar');if(heroBar)heroBar.style.width=100*r.heroHp/r.maxHp+'%';
     const enemyBar=this.overlay.querySelector<HTMLElement>('#adv-enemy-bar');if(enemyBar)enemyBar.style.width=100*r.enemyHp/r.enemyMaxHp+'%';
@@ -350,7 +350,7 @@ export class WorldModesController {
         </header>
 
         <div class="rpg-panel typing-stage-card interactive" style="margin-top:10px;">
-          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><div id="adv-enemy-list" class="enemy-list"></div><p id="adv-warning" class="arcade-event"></p><div class="word-build-title">WORD BUILD · 技の単語を選んで入力</div><div class="arcade-skills word-build"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法（短文）</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替｜敵をクリックまたは1〜4で選択（入力前）｜強魔法・必殺は範囲攻撃</div>`:''}
+          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><div id="adv-enemy-list" class="enemy-list"></div><p id="adv-warning" class="arcade-event"></p><div class="word-build-title">WORD BUILD · 技の単語を選んで入力</div><div class="arcade-skills word-build"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法</button><button class="rpg-btn" data-adv-style="guard">🛡 防御（1撃）</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替｜敵をクリックまたは1〜4で選択（入力前）｜強魔法・必殺は範囲攻撃</div>`:''}
           <div class="prompt-display-jp" id="w-prompt">${escapeHtml(p.display)}</div>
           <div class="prompt-kana" id="w-kana">
             <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>
@@ -411,7 +411,7 @@ export class WorldModesController {
             <div>獲得素材: <strong>${mat.icon} ${mat.nameJa}</strong></div>
             <div>報酬目安: <strong style="color:#fde047;">+${sel.rewardCoins}🪙 / +${sel.rewardExp}EXP</strong></div>
           </div>
-          <label>難易度<select id="adv-difficulty" class="rpg-input">${DIFFICULTIES.map((d,i)=>`<option value="${d}" ${d===this.advDifficulty?'selected':''} ${i>Math.max(1,((prog.loot?.difficultyClears??{})[sel.id]??0)+1)?'disabled':''}>${d} · HP×${DIFFICULTY_HP[i]} 素材×${DIFFICULTY_REWARD[i]}</option>`).join('')}</select></label>
+          <label>難易度<select id="adv-difficulty" class="rpg-input">${DIFFICULTIES.map((d,i)=>`<option value="${d}" ${d===this.advDifficulty?'selected':''} ${i>Math.max(1,((prog.loot?.difficultyClears??{})[sel.id]??0)+1)?'disabled':''}>${d} · HP×${DIFFICULTY_HP[i]} 攻撃×${DIFFICULTY_ATTACK[i]}</option>`).join('')}</select><small id="difficulty-info"></small></label>
           <button class="rpg-btn rpg-btn-sky" id="btn-adv-mob">⚔ モンスター討伐（${escapeHtml(sel.monsterName)}）</button>
           <button class="rpg-btn rpg-btn-danger" id="btn-adv-boss">🐉 ボス討伐（${escapeHtml(sel.bossName)}）</button>
           <h3>ダンジョン攻略</h3>
@@ -618,7 +618,9 @@ export class WorldModesController {
       });
     });
 
-    this.overlay.querySelector<HTMLSelectElement>('#adv-difficulty')?.addEventListener('change',e=>{this.advDifficulty=(e.target as HTMLSelectElement).value as AdventureDifficulty;});
+    const difficultySelect=this.overlay.querySelector<HTMLSelectElement>('#adv-difficulty');
+    const updateDifficulty=()=>{const i=DIFFICULTIES.indexOf(this.advDifficulty),info=this.overlay.querySelector('#difficulty-info');if(info)info.textContent='攻撃間隔 '+Math.round(DIFFICULTY_INTERVAL[i]*100)+'%・最大 '+DIFFICULTY_BURST[i]+'連撃・問題 ×'+DIFFICULTY_PROMPT[i]+'・素材 ×'+DIFFICULTY_REWARD[i];};
+    difficultySelect?.addEventListener('change',e=>{this.advDifficulty=(e.target as HTMLSelectElement).value as AdventureDifficulty;updateDifficulty();});updateDifficulty();
     this.overlay.querySelector('#btn-adv-mob')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');
       void this.startAdventureBattle(this.selectedArea, 'hunt');

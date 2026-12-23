@@ -38,9 +38,14 @@ export const ADVENTURE_SKILLS:AdventureSkill[]=['normal','heavy','guard','heal',
 export const DIFFICULTIES=['EASY','NORMAL','HARD','EXPERT','MASTER','NIGHTMARE','HELL','ABYSS','INFERNO','IMPOSSIBLE'] as const;
 export type AdventureDifficulty=typeof DIFFICULTIES[number];
 export const DIFFICULTY_HP=[.7,1,1.5,2,3,5,8,12,18,25];
+// Relative to NORMAL. All gameplay values are applied by the authoritative server.
+export const DIFFICULTY_ATTACK=[.85,1,1.2,1.4,1.65,1.9,2.15,2.4,2.7,3];
+export const DIFFICULTY_INTERVAL=[1.12,1,.92,.84,.76,.68,.6,.53,.46,.4];
+export const DIFFICULTY_BURST=[1,1,1,1,2,2,2,3,3,4];
+export const DIFFICULTY_PROMPT=[1,1,1.125,1.25,1.375,1.5,1.625,1.75,1.875,2];
 export const DIFFICULTY_REWARD=[.8,1,1.5,2,3,4,5,7,10,15];
 export type EnemyRole='normal'|'tank'|'healer'|'striker'|'boss';
-export interface AdventureEnemy {id:string;name:string;role:EnemyRole;hp:number;maxHp:number;nextAttackAt:number;burn:number;}
+export interface AdventureEnemy {id:string;name:string;role:EnemyRole;hp:number;maxHp:number;nextAttackAt:number;burn:number;hitsPerBurst:number;hitsRemaining:number;attackIntervalMs:number;attackPower:number;}
 export type AdventureMode='hunt'|'boss'|'short'|'standard'|'hard'|'endless'|'roguelike'|'secret';
 export type AdventurePhase='fight'|'choice'|'won'|'lost';
 export type DungeonChoice='fight'|'elite'|'rest'|'chest'|'trap'|'merchant'|'exit'|'power'|'vitality'|'focus';

@@ -34,7 +34,7 @@ test('PvE spells use short, bounded romaji prompts, even for beginners',()=>{
  const basic=statsForLoot(emptyLoot());
  for(let i=0;i<100;i++){
   const r=createAdventure('START_TOWN','hunt',basic,1000);
-  for(const [skill,min,max] of [['normal',5,10],['heavy',11,14],['guard',4,6],['heal',4,7],['ultimate',17,19]]){
+  for(const [skill,min,max] of [['normal',5,10],['heavy',11,14],['guard',9,14],['heal',4,7],['ultimate',17,19]]){
     const keys=type(r,skill);assert.ok(keys.length>=min&&keys.length<=max,skill+': '+keys);
     const fsm=new RomajiTypingFSM(r.questions[skill].reading);for(const key of keys)fsm.handleKey(key);assert.equal(fsm.isComplete(),true);
   }
@@ -96,4 +96,46 @@ test('all ten difficulty ranks and high tier drops',async()=>{
  const easy=createAdventure('START_TOWN','hunt',s,1000,'EASY'),hard=createAdventure('START_TOWN','hunt',s,1000,'IMPOSSIBLE');
  assert.ok(hard.enemyMaxHp>easy.enemyMaxHp*20);
  assert.equal(rollGear(4,true,'test',()=>0,undefined,undefined,9).rarity,'EXISTENCE');
+});
+
+test('difficulty increases each attacker power, frequency and burst count',async()=>{
+ const {DIFFICULTIES,DIFFICULTY_ATTACK,DIFFICULTY_INTERVAL,DIFFICULTY_BURST}=await import('../server-build/shared/loot/gear.js');
+ const runs=DIFFICULTIES.map(d=>createAdventure('START_TOWN','boss',statsForLoot(emptyLoot()),1000,d));
+ for(let i=1;i<runs.length;i++){
+  const a=runs[i-1].enemies[0],b=runs[i].enemies[0];
+  assert.ok(b.attackPower>a.attackPower);
+  assert.ok(b.attackIntervalMs<a.attackIntervalMs);
+  assert.ok(b.hitsPerBurst>=a.hitsPerBurst);
+ }
+ assert.equal(DIFFICULTY_ATTACK.at(-1),3);assert.equal(DIFFICULTY_INTERVAL.at(-1),.4);assert.equal(DIFFICULTY_BURST.at(-1),4);
+ const r=runs.at(-1),e=r.enemies[0];r.heroHp=r.maxHp=10000;r.modifier='';
+ // Keep only the first enemy to test its own attack cycle.
+ for(const other of r.enemies.slice(1))other.hp=0;
+ const first=e.nextAttackAt;
+ advanceAdventure(r,first);
+ assert.equal(r.heroHp,10000-e.attackPower);assert.equal(e.hitsRemaining,3);
+ assert.ok(e.nextAttackAt-first<1000);
+ for(let i=0;i<3;i++)advanceAdventure(r,e.nextAttackAt);
+ assert.equal(r.heroHp,10000-4*e.attackPower);assert.equal(e.hitsRemaining,4);
+ assert.equal(e.nextAttackAt,first+3*720+e.attackIntervalMs);
+});
+test('all difficulty prompts are typeable and IMPOSSIBLE doubles base romaji length',async()=>{
+ const {DIFFICULTIES,DIFFICULTY_PROMPT}=await import('../server-build/shared/loot/gear.js');
+ const {extendPrompt}=await import('../server-build/server/src/games/adventure.js');
+ const measure=q=>new RomajiTypingFSM(q.reading).getDisplayState().remainingRomaji.length;
+ for(let i=0;i<100;i++){
+  const base=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000,'NORMAL');
+  for(const q of Object.values(base.questions))for(const factor of DIFFICULTY_PROMPT){
+   const extended=extendPrompt(q,factor),fsm=new RomajiTypingFSM(extended.reading);
+   const keys=fsm.getDisplayState().remainingRomaji;
+   assert.equal(keys.length,Math.round(measure(q)*factor));
+   for(const k of keys)assert.equal(fsm.handleKey(k).hit,true);
+   assert.equal(fsm.isComplete(),true);
+  }
+ }
+ for(const difficulty of DIFFICULTIES){
+  const r=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000,difficulty);
+  const fsm=new RomajiTypingFSM(r.questions.guard.reading);const keys=fsm.getDisplayState().remainingRomaji;
+  assert.ok(keys.length>=Math.round(9*DIFFICULTY_PROMPT[DIFFICULTIES.indexOf(difficulty)]));
+ }
 });
