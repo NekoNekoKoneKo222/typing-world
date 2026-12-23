@@ -104,4 +104,21 @@ test('auth, registration, roles, race, saving and restart',async()=>{try{
  const repeated=await rpc('submitArcadeWord',[escape.result.id,em,0,ew],uid);assert.equal(repeated.status,200);assert.equal(repeated.result.arcade.team.progress,1);
  assert.equal((await rpc('claimArcadeResult',[escape.result.id,em],other)).status,400);
 
+ assert.equal((await rpc('startAdventure',['START_TOWN','hunt','IMPOSSIBLE'],uid)).status,400);
+ assert.equal((await rpc('startAdventure',['START_TOWN','secret'],uid)).status,400);
+ for(let i=0;i<2;i++){
+  const room=await rpc('createOnlineRoom',['連勝テスト','PARTY_BOMB',false,2],uid);
+  assert.equal((await rpc('joinOnlineRoomByCode',[room.result.roomCode],other)).status,200);
+  const m=await rpc('startRoom',[room.result.id],uid);assert.equal(m.status,200);
+  const keys=new RomajiTypingFSM(m.result.matchQuestions[0].reading).getDisplayState().remainingRomaji;
+  await new Promise(r=>setTimeout(r,keys.length*50+120));
+  const w=await rpc('submitArcadeWord',[room.result.id,m.result.arcade.matchId,0,keys],uid);assert.equal(w.status,200);
+  assert.equal((await rpc('leaveRoom',[room.result.id],other)).status,200);
+  const claim=await rpc('claimArcadeResult',[room.result.id,m.result.arcade.matchId],uid);assert.equal(claim.status,200);
+ }
+ await stop();await start();
+ const tickets=await rpc('snapshot',[],uid);assert.equal(tickets.snapshot.progress.loot.secretTickets,1);
+ const hidden=await rpc('startAdventure',['START_TOWN','secret','NORMAL'],uid);assert.equal(hidden.status,200);assert.equal(hidden.result.enemies.length,3);
+ await stop();await start();const spent=await rpc('snapshot',[],uid);assert.equal(spent.snapshot.progress.loot.secretTickets,0);
+
  }finally{await stop();await rm(dir,{recursive:true,force:true});}});

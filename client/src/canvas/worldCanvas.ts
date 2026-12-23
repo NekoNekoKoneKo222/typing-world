@@ -21,6 +21,7 @@ export interface RaceRacerVisual {
 export interface BattleVisualState {
   monsterId: 'goblin' | 'golem' | 'dragon';
   monsterHpPct: number;
+  enemies?: {role:string;hpPct:number;targeted:boolean}[];
   heroHpPct: number;
   phase: 'normal' | 'defense';
   guarding: boolean;
@@ -1465,6 +1466,22 @@ export class WorldCanvasRenderer {
     // Companion slime behind hero
     this.drawCompanionSlime(bctx, heroX - 28, groundY, 1, false, 4.5);
 
+    // Adventure group: draw each living enemy and individual HP in the battle scene.
+    if(this.battleVisual.enemies&&this.battleVisual.enemies.length>1){
+      const enemies=this.battleVisual.enemies,space=Math.min(49,Math.round(bw*.58/enemies.length));
+      for(let i=0;i<enemies.length;i++){
+        const e=enemies[i];if(e.hpPct<=0)continue;
+        const spr=e.role==='tank'?this.atlas.monsters.golem:e.role==='boss'?this.atlas.monsters[this.battleVisual.monsterId]:e.role==='healer'?this.atlas.batFrames[Math.floor(this.elapsed*5)%2]:this.atlas.monsters.goblin;
+        const scale=1;const x=Math.round(bw*.95-space*(enemies.length-i-.5));const y=groundY+Math.round(Math.sin(this.elapsed*3+i)*2);
+        bctx.fillStyle='rgba(15,23,42,.45)';bctx.fillRect(x-15,groundY-3,30,3);
+        this.drawSprite(bctx,spr,x,y,scale,false);
+        if(this.enemyFlashTimer>0&&e.targeted)this.drawWhiteFlashSprite(bctx,spr,x,y,scale,.7);
+        const top=y-spr.height*scale-10;bctx.fillStyle='#111827';bctx.fillRect(x-15,top,30,4);
+        bctx.fillStyle=e.targeted?'#fbbf24':'#ef4444';bctx.fillRect(x-15,top,Math.round(30*e.hpPct),4);
+        if(e.targeted){bctx.fillStyle='#fbbf24';bctx.fillRect(x-2,top-5,4,3);}
+      }
+      return;
+    }
     // Monster on right
     const monSprite = this.atlas.monsters[this.battleVisual.monsterId];
     const monBob = Math.round(Math.sin(this.elapsed * 3.2) * 2);

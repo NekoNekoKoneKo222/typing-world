@@ -58,7 +58,7 @@ if(url.pathname==='/api/game'&&req.method==='POST'){
    if(method==='completeLifeActivity'&&(args[1]>200||args[2]>1200))throw Error('スコアが不正です。');
    if(method==='completeAdventureEncounter')throw Error('冒険の新バージョンへ更新してください。');
    if(['startAdventure','adventureAction','adventureRoom'].includes(method)&&!rate('adventure:'+identity?.userId,180,60000)){json(res,429,{error:'操作が多すぎます。'});return;}
-   const result=method==='snapshot'?null:await (game as any)[method](...args);const compact=body.compact===true&&['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure'].includes(method);const snapshot=compact?undefined:game.snapshot();if(!volatile.has(method))await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
+   const result=method==='snapshot'?null:await (game as any)[method](...args);const compact=body.compact===true&&['roomInfo','updateRoomProgress','submitArcadeWord','useArcadeSkill','startAdventure','adventureInfo','adventureAction','adventureRoom','abandonAdventure','getActiveAdventure'].includes(method);const snapshot=compact?undefined:game.snapshot();if(!volatile.has(method)||method==='startAdventure'&&args[1]==='secret'||method==='leaveRoom'||method==='startRoom')await save();if(auth&&result?.token)res.setHeader('Set-Cookie',sessionCookie(result.token,7*24*60*60));json(res,200,{result,snapshot});
   }catch(e:any){if(previous!==null)game.restore(JSON.parse(previous));json(res,400,{error:e instanceof Error?e.message:'処理に失敗しました。'});}finally{game.selectUser(null);}
  });queue=task.catch(()=>{});await task;return;
 }

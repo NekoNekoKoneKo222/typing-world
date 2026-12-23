@@ -74,3 +74,26 @@ test('affix reroll changes only the chosen slot',async()=>{
  assert.notEqual(item.affixes[1].id,before.affixes[1].id);assert.deepEqual(item.affixes[0],before.affixes[0]);assert.equal(item.id,before.id);assert.equal(item.power,before.power);assert.equal(item.rarity,before.rarity);
  assert.throws(()=>rerollGearAffix(item,99));
 });
+test('multi-enemy targets, individual HP and area damage',()=>{
+ const r=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000,'HARD');
+ assert.equal(r.enemies.length,3);const [a,b,c]=r.enemies;const aHp=a.hp,cHp=c.hp;
+ performAdventureAction(r,r.turn,'normal',type(r,'normal'),3000,b.id);
+ assert.ok(b.hp<b.maxHp);assert.equal(a.hp,aHp);assert.equal(c.hp,cHp);
+ performAdventureAction(r,r.turn,'heavy',type(r,'heavy'),5000,c.id);
+ assert.ok(a.hp<aHp);assert.ok(c.hp<cHp);assert.equal(r.enemyHp,r.enemies.reduce((s,e)=>s+e.hp,0));
+ assert.ok(r.killCounts[b.name]>=1||b.hp>0);
+});
+test('roguelike upgrades are run local and secret boss has its own formation',()=>{
+ const stats=statsForLoot(emptyLoot());const r=createAdventure('START_TOWN','roguelike',stats,1000,'EASY');
+ performAdventureAction(r,r.turn,'heavy',type(r,'heavy'),5000);assert.equal(r.phase,'choice');
+ assert.ok(r.choices.includes('power'));chooseDungeonRoom(r,'power',6000);assert.equal(r.stats.power,14);
+ const secret=createAdventure('START_TOWN','secret',statsForLoot(emptyLoot()),1000,'NORMAL');assert.equal(secret.enemies.length,3);assert.ok(secret.secretName);assert.equal(secret.enemies[1].role,'healer');
+});
+test('all ten difficulty ranks and high tier drops',async()=>{
+ const {DIFFICULTIES}=await import('../server-build/shared/loot/gear.js');
+ assert.equal(DIFFICULTIES.length,10);
+ const s=statsForLoot(emptyLoot());
+ const easy=createAdventure('START_TOWN','hunt',s,1000,'EASY'),hard=createAdventure('START_TOWN','hunt',s,1000,'IMPOSSIBLE');
+ assert.ok(hard.enemyMaxHp>easy.enemyMaxHp*20);
+ assert.equal(rollGear(4,true,'test',()=>0,undefined,undefined,9).rarity,'EXISTENCE');
+});

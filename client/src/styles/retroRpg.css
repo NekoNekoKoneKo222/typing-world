@@ -944,3 +944,8 @@ html,body,#app-overlay,#app-overlay *{touch-action:manipulation;-webkit-tap-high
 .chaos-team-line{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0;font-size:13px}
 .chaos-team .arcade-progress{height:12px}
 .chaos-danger i{background:#fbbf24}
+.enemy-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin:8px 0}
+.enemy-target{display:grid;gap:5px;padding:10px;border-radius:8px;border:1px solid #64748b;background:#17213b;color:#e2e8f0;text-align:left;cursor:pointer;touch-action:manipulation}
+.enemy-target.selected{border:2px solid #fbbf24;background:#35304a}
+.enemy-target:disabled{opacity:.55}.enemy-target .arcade-progress i{background:#f87171}.enemy-target small{font-size:11px}
+.word-build-title{font-size:12px;font-weight:700;color:#fbbf24;margin-top:6px}.word-build .rpg-btn{display:flex;flex-direction:column;gap:4px;align-items:center;white-space:normal}.word-build-hint{font-size:11px;color:#a7f3d0;line-height:1.35}

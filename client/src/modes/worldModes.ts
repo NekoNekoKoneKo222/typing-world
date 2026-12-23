@@ -1,4 +1,4 @@
-import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,rerollCost,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
+import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_REWARD,type AdventureDifficulty,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { petLevel, petAffinity } from '../../../shared/constants/evolution.js';
 import { setTypingSpans } from '../services/typingHud.js';
@@ -44,10 +44,12 @@ export class WorldModesController {
   private advRun:AdventureState|null=null;
   private advReceipt:LootReceipt|null=null;
   private advBusy=false;
-  private advPending:{turn:number;skill:AdventureSkill;typed:string}|null=null;
+  private advPending:{turn:number;skill:AdventureSkill;typed:string;target?:string}|null=null;
   private advRaw='';
   private advReceivedAt=0;
   private advStyle:AdventureSkill='normal';
+  private advTarget='';
+  private advDifficulty:AdventureDifficulty='NORMAL';
   private advTimer:number|undefined;
   private activePrompt:{display:string;reading:string}|null=null;
   private generation=0;
@@ -64,13 +66,17 @@ export class WorldModesController {
   private updateAdventureHud(){
     const r=this.advRun;if(!r||r.phase!=='fight')return;
     const now=r.serverNow+Date.now()-this.advReceivedAt,remaining=Math.max(0,r.nextAttackAt-now),warn=remaining<5000;
+    const top=this.overlay.querySelector('#w-status');if(top)top.textContent='残敵 '+(r.enemies?.filter(e=>e.hp>0).length??1)+'体';
     const hp=this.overlay.querySelector('#adv-hero-hp');if(hp)hp.textContent='HP '+r.heroHp+'/'+r.maxHp;
+    if(!r.enemies?.some(e=>e.id===this.advTarget&&e.hp>0))this.advTarget=r.enemies?.find(e=>e.hp>0)?.id??'';
+    const list=this.overlay.querySelector('#adv-enemy-list');
+    if(list){list.innerHTML=(r.enemies??[]).map((e,i)=>`<button class="enemy-target ${this.advTarget===e.id?'selected':''}" data-target="${e.id}" ${e.hp<=0||this.advPending||this.advRaw?'disabled':''}><strong>${i+1}. ${escapeHtml(e.name)}</strong><small>${e.role==='healer'?'回復役':e.role==='tank'?'重装':e.role==='striker'?'強襲':e.role==='boss'?'BOSS':'敵'} · HP ${e.hp}/${e.maxHp}</small><div class="arcade-progress"><i style="width:${100*e.hp/e.maxHp}%"></i></div><small>${e.hp>0?'行動まで '+(Math.max(0,e.nextAttackAt-now)/1000).toFixed(1)+'秒':'撃破済み'}</small></button>`).join('');list.querySelectorAll<HTMLButtonElement>('[data-target]').forEach(b=>b.onclick=()=>{if(!this.advRaw&&!this.advPending){this.advTarget=b.dataset.target!;this.updateAdventureHud();this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();}});}
     const enemy=this.overlay.querySelector('#adv-enemy-hp');if(enemy)enemy.textContent='敵HP '+r.enemyHp+'/'+r.enemyMaxHp;
     const heroBar=this.overlay.querySelector<HTMLElement>('#adv-hero-bar');if(heroBar)heroBar.style.width=100*r.heroHp/r.maxHp+'%';
     const enemyBar=this.overlay.querySelector<HTMLElement>('#adv-enemy-bar');if(enemyBar)enemyBar.style.width=100*r.enemyHp/r.enemyMaxHp+'%';
-    const txt=this.overlay.querySelector('#adv-warning');if(txt)txt.textContent=(warn?'⚠ ':'')+'攻撃まで '+(remaining/1000).toFixed(1)+'秒・残り '+Math.ceil(Math.max(0,r.deadline-now)/1000)+'秒・部屋 '+r.room+'/'+(r.mode==='endless'?'∞':r.rooms)+'｜'+(this.advPending?'入力確認中…':this.errorMsg||r.message);
-    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>{const style=b.dataset.advStyle as AdventureSkill;b.classList.toggle('selected',style===this.advStyle);b.disabled=!!this.advPending||!!this.advRaw||!this.canSkill(style);if(style==='heal')b.textContent='🌿 回復 ('+r.heals+')';if(style==='ultimate')b.textContent='✨ 必殺 '+r.energy+'/4';});
-    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:r.enemyHp/r.enemyMaxHp,heroHpPct:r.heroHp/r.maxHp,phase:warn?'defense':'normal',guarding:r.guard,monsterWindupPct:warn?1-remaining/5000:0});
+    const txt=this.overlay.querySelector('#adv-warning');if(txt)txt.textContent=(warn?'⚠ ':'')+'攻撃まで '+(remaining/1000).toFixed(1)+'秒・残り '+Math.ceil(Math.max(0,r.deadline-now)/1000)+'秒・部屋 '+r.room+'/'+(r.mode==='endless'?'∞':r.rooms)+(r.modifier?'・変異 '+r.modifier:'')+'｜'+(this.advPending?'入力確認中…':this.errorMsg||r.message);
+    this.overlay.querySelectorAll<HTMLButtonElement>('[data-adv-style]').forEach(b=>{const style=b.dataset.advStyle as AdventureSkill;b.classList.toggle('selected',style===this.advStyle);b.disabled=!!this.advPending||!!this.advRaw||!this.canSkill(style);if(style==='heal')b.textContent='🌿 回復 ('+r.heals+')';if(style==='ultimate')b.textContent='✨ 必殺 '+r.energy+'/4';const prompt=b.querySelector('small');if(prompt)prompt.remove();const hint=document.createElement('small');hint.className='word-build-hint';hint.textContent=r.questions[style].display;b.append(hint);});
+    this.canvas.setBattleState({monsterId:this.selectedArea.bossSpriteId,monsterHpPct:r.enemyHp/r.enemyMaxHp,enemies:r.enemies?.map(e=>({role:e.role,hpPct:e.hp/e.maxHp,targeted:e.id===this.advTarget})),heroHpPct:r.heroHp/r.maxHp,phase:warn?'defense':'normal',guarding:r.guard,monsterWindupPct:warn?1-remaining/5000:0});
   }
   private applyAdventure(r:AdventureState){
     const old=this.advRun;this.advRun=r;this.advReceivedAt=Date.now();this.selectedArea=WORLD_AREAS.find(a=>a.id===r.areaId)??this.selectedArea;this.combo=r.combo;
@@ -78,6 +84,7 @@ export class WorldModesController {
     if(old&&r.turn!==old.turn&&r.lastHit)this.canvas.triggerBattleDamage(r.lastHit);
     if(r.phase==='fight'){
       const changed=!old||old.phase!=='fight'||old.id!==r.id;
+      if(changed)this.advTarget='';
       if(changed||old.turn!==r.turn){this.advPending=null;this.advStyle='normal';this.pickAdventurePrompt();}
       this.activeTypingKind='adventure';this.canvas.setMode('battle');
       if(changed){this.render();this.overlay.querySelector<HTMLInputElement>('#world-mobile-input')?.focus();}
@@ -93,7 +100,7 @@ export class WorldModesController {
   }
   private async syncAdventure(){
     if(this.advBusy||!this.advRun)return;const r=this.advRun,g=this.generation,p=this.advPending;this.advBusy=true;
-    try{const result=p?await apiClient.adventureAction(r.id,p.turn,p.skill,p.typed):await apiClient.adventureInfo(r.id);if(g!==this.generation)return;this.errorMsg='';this.applyAdventure(result);}
+    try{const result=p?await apiClient.adventureAction(r.id,p.turn,p.skill,p.typed,p.target):await apiClient.adventureInfo(r.id);if(g!==this.generation)return;this.errorMsg='';this.applyAdventure(result);}
     catch(e){if(g!==this.generation)return;this.errorMsg=e instanceof Error?e.message:'通信エラー';if(p){this.advPending=null;this.pickAdventurePrompt();this.updateTypingDom();}this.updateAdventureHud();}
     finally{this.advBusy=false;}
     if(this.advRun?.phase==='won'&&!this.advReceipt)void this.claimVictory();
@@ -158,6 +165,7 @@ export class WorldModesController {
     if(e.key==='Tab'&&this.activeTypingKind==='adventure'){
       e.preventDefault();const styles=['normal','heavy','guard','heal','ultimate'] as const;for(let i=1;i<=styles.length;i++){const candidate=styles[(styles.indexOf(this.advStyle)+i)%styles.length];if(!this.canSkill(candidate))continue;this.chooseAdventureStyle(candidate);break;}return;
     }
+    if(this.activeTypingKind==='adventure'&&/^[1-4]$/.test(e.key)&&!this.advRaw&&!this.advPending){const enemy=this.advRun?.enemies?.[Number(e.key)-1];if(enemy&&enemy.hp>0){e.preventDefault();this.advTarget=enemy.id;this.updateAdventureHud();}return;}
     if (e.key.length !== 1 || !/^[a-zA-Z-]$/.test(e.key)) return;
     e.preventDefault();
     this.processChar(e.key.toLowerCase());
@@ -177,7 +185,7 @@ export class WorldModesController {
       if(outcome.wordCompleted){
         this.promptIdx++;
         if(this.activeTypingKind==='adventure'){
-          this.advPending={turn:this.advRun!.turn,skill:this.advStyle,typed:this.advRaw};this.updateTypingDom();this.updateAdventureHud();void this.syncAdventure();return;
+          this.advPending={turn:this.advRun!.turn,skill:this.advStyle,typed:this.advRaw,target:this.advTarget||undefined};this.updateTypingDom();this.updateAdventureHud();void this.syncAdventure();return;
         } else {
           this.canvas.triggerWordClear('GET!');
           if (this.promptIdx >= this.targetWords) {
@@ -200,7 +208,7 @@ export class WorldModesController {
 
   private async startAdventureBattle(area:WorldAreaConfig,mode:AdventureMode){
     if(this.advBusy)return;this.advBusy=true;const g=++this.generation;this.advReceipt=null;this.advPending=null;this.errorMsg='';this.statusMsg='';
-    try{const r=await apiClient.startAdventure(area.id,mode);if(g!==this.generation)return;this.advRun=null;this.applyAdventure(r);this.startTimer();}
+    try{const r=await apiClient.startAdventure(area.id,mode,this.advDifficulty);if(g!==this.generation)return;this.advRun=null;this.applyAdventure(r);this.startTimer();}
     catch(e){if(g===this.generation){this.errorMsg=e instanceof Error?e.message:'開始失敗';this.render();}}
     finally{this.advBusy=false;}
   }
@@ -326,7 +334,7 @@ export class WorldModesController {
     const rest = d.remainingRomaji.slice(1);
     const title =
       this.activeTypingKind === 'adventure'
-        ? `${this.selectedArea.icon} ${this.selectedArea.nameJa}：${this.advIsBoss ? `BOSS ${this.selectedArea.bossName}` : this.selectedArea.monsterName}`
+        ? `${this.selectedArea.icon} ${this.selectedArea.nameJa}：${this.advIsBoss ? `BOSS ${this.advRun?.secretName??this.selectedArea.bossName}` : this.selectedArea.monsterName}`
         : `🌾 生活アクション：${this.lifeActivity}`;
 
     this.overlay.innerHTML = `
@@ -342,7 +350,7 @@ export class WorldModesController {
         </header>
 
         <div class="rpg-panel typing-stage-card interactive" style="margin-top:10px;">
-          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><p id="adv-warning" class="arcade-event"></p><div class="arcade-skills"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法（短文）</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替（入力開始前）｜強魔法は短い呪文・防御と回復は短い単語</div>`:''}
+          ${this.activeTypingKind==='adventure'?`<div class="adventure-hud"><div><strong id="adv-hero-hp">HP 100/100</strong><div class="arcade-progress"><i id="adv-hero-bar"></i></div></div><div><strong id="adv-enemy-hp"></strong><div class="arcade-progress"><i id="adv-enemy-bar"></i></div></div></div><div id="adv-enemy-list" class="enemy-list"></div><p id="adv-warning" class="arcade-event"></p><div class="word-build-title">WORD BUILD · 技の単語を選んで入力</div><div class="arcade-skills word-build"><button class="rpg-btn" data-adv-style="normal">⚔ 通常</button><button class="rpg-btn" data-adv-style="heavy">🔥 強魔法（短文）</button><button class="rpg-btn" data-adv-style="guard">🛡 防御</button><button class="rpg-btn" data-adv-style="heal">🌿 回復</button><button class="rpg-btn" data-adv-style="ultimate">✨ 必殺</button></div><div class="romaji-hint">Tabで技切替｜敵をクリックまたは1〜4で選択（入力前）｜強魔法・必殺は範囲攻撃</div>`:''}
           <div class="prompt-display-jp" id="w-prompt">${escapeHtml(p.display)}</div>
           <div class="prompt-kana" id="w-kana">
             <span class="kana-done">${escapeHtml(d.typedKana)}</span><span class="kana-todo">${escapeHtml(d.remainingKana)}</span>
@@ -403,10 +411,13 @@ export class WorldModesController {
             <div>獲得素材: <strong>${mat.icon} ${mat.nameJa}</strong></div>
             <div>報酬目安: <strong style="color:#fde047;">+${sel.rewardCoins}🪙 / +${sel.rewardExp}EXP</strong></div>
           </div>
+          <label>難易度<select id="adv-difficulty" class="rpg-input">${DIFFICULTIES.map((d,i)=>`<option value="${d}" ${d===this.advDifficulty?'selected':''} ${i>Math.max(1,((prog.loot?.difficultyClears??{})[sel.id]??0)+1)?'disabled':''}>${d} · HP×${DIFFICULTY_HP[i]} 素材×${DIFFICULTY_REWARD[i]}</option>`).join('')}</select></label>
           <button class="rpg-btn rpg-btn-sky" id="btn-adv-mob">⚔ モンスター討伐（${escapeHtml(sel.monsterName)}）</button>
           <button class="rpg-btn rpg-btn-danger" id="btn-adv-boss">🐉 ボス討伐（${escapeHtml(sel.bossName)}）</button>
           <h3>ダンジョン攻略</h3>
           <button class="rpg-btn" data-dungeon="short">3部屋・3分</button><button class="rpg-btn" data-dungeon="standard">5部屋・5分</button><button class="rpg-btn" data-dungeon="hard">8部屋・10分（上級）</button><button class="rpg-btn rpg-btn-danger" data-dungeon="endless">∞ 無限ダンジョン（最高 ${prog.loot?.bestEndlessFloor??0}階）</button>
+          <button class="rpg-btn" data-dungeon="roguelike">🎲 ローグライク（6階・能力選択）</button>
+          <button class="rpg-btn rpg-btn-danger" data-dungeon="secret" ${(prog.loot?.secretTickets??0)<1?'disabled':''}>👑 裏ボス挑戦権 ${prog.loot?.secretTickets??0}｜アーケード連勝 ${prog.loot?.arcadeStreak??0}/3</button>
           <button class="rpg-btn rpg-btn-secondary" data-w-tab="gear">⚒ 装備確認・強化</button><small>勝利で装備を獲得。ボスは高レア＆限定装備のチャンス！</small>
         </div>
       </div>
@@ -414,14 +425,14 @@ export class WorldModesController {
   }
 
   private renderDungeonChoice(){
-    const r=this.advRun!;const labels:Record<DungeonChoice,string>={fight:r.room===r.rooms||r.mode==='endless'&&r.room%5===0?'🐉 最終ボス':'⚔ 戦闘',elite:'💀 精鋭・追加報酬',rest:'🌿 休憩・体力回復',chest:'🎁 宝箱・装備追加',trap:'⚠ 罠・HP20と引き換えに宝箱2個',merchant:'🧪 商人・回復と引き換えに宝箱1個',exit:'🏆 帰還して戦利品を受け取る'};
+    const r=this.advRun!;const labels:Record<DungeonChoice,string>={fight:r.room===r.rooms||r.mode==='endless'&&r.room%5===0?'🐉 最終ボス':'⚔ 戦闘',elite:'💀 精鋭・追加報酬',rest:'🌿 休憩・体力回復',chest:'🎁 宝箱・装備追加',trap:'⚠ 罠・HP20と引き換えに宝箱2個',merchant:'🧪 商人・回復と引き換えに宝箱1個',exit:'🏆 帰還して戦利品を受け取る',power:'⚔ 攻撃 +14',vitality:'💚 最大HP +25・回復',focus:'✨ 強魔法・必殺強化'};
     this.overlay.innerHTML=`<div class="lobby-shell"><div class="rpg-panel interactive" style="padding:22px"><h2>部屋 ${r.room}/${r.mode==='endless'?'∞':r.rooms}</h2><p>HP ${r.heroHp}/${r.maxHp}　宝箱 ${r.treasures}　精鋭撃破 ${r.eliteWins}</p>${r.choices.map(c=>`<button class="rpg-btn" data-room-choice="${c}">${labels[c]}</button>`).join('')}<button class="rpg-btn rpg-btn-danger" id="abort-room">中断</button>${escapeHtml(this.errorMsg)}</div></div>`;
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-room-choice]').forEach(b=>b.onclick=()=>void this.chooseRoom(b.dataset.roomChoice as DungeonChoice));
     this.overlay.querySelector<HTMLButtonElement>('#abort-room')!.onclick=()=>{this.dispose();this.canvas.setMode('town');this.render();};
   }
   private gearCard(item:GearItem,actions=false):string{
     const loot=apiClient.getWorldProgress().loot??emptyLoot(),eq=loot.equipped[item.slot]===item.id;
-    return `<article class="gear-card" style="border-color:${RARITY_COLOR[item.rarity]}"><strong style="color:${RARITY_COLOR[item.rarity]}">${escapeHtml(item.name)} ${item.upgrade?'+'+item.upgrade:''}</strong><small>${item.rarity} · ${SLOT_LABEL[item.slot]} · Lv.${item.level} · 評価 ${gearRating(item)}</small><div>攻撃 ${item.power} / HP ${item.hp} / 防御 ${item.defense}</div>${item.weapon?`<div>${WEAPON_LABEL[item.weapon]}</div>`:''}${item.set?`<small>${SET_LABEL[item.set]}セット</small>`:''}${item.affixes.map((a,i)=>`<small style="color:#a7f3d0">${AFFIX_LABEL[a.id]} +${a.value} ${actions?`<button class="chip-btn" data-gear-action="reroll" data-gear-id="${item.id}" data-affix-index="${i}" ${item.locked||loot.shards<rerollCost(item)?'disabled':''}>再抽選 (${rerollCost(item)})</button>`:''}</small>`).join('')}<small>${escapeHtml(item.source)}</small>${actions?`<div class="gear-actions"><button class="chip-btn" data-gear-action="${eq?'unequip':'equip'}" data-gear-id="${item.id}">${eq?'装備解除':'装備'}</button><button class="chip-btn" data-gear-action="lock" data-gear-id="${item.id}">${item.locked?'🔒解除':'🔓保護'}</button><button class="chip-btn" data-gear-action="upgrade" data-gear-id="${item.id}" ${item.upgrade>=10||loot.shards<upgradeCost(item)?'disabled':''}>強化 (${upgradeCost(item)})</button><button class="chip-btn" data-gear-action="salvage" data-gear-id="${item.id}" ${eq||item.locked?'disabled':''}>分解 +${salvageValue(item)}</button></div>`:''}</article>`;
+    return `<article class="gear-card" style="border-color:${RARITY_COLOR[item.rarity]}"><strong style="color:${RARITY_COLOR[item.rarity]}">${escapeHtml(item.name)} ${item.upgrade?'+'+item.upgrade:''} ${item.awakened?'✦覚醒':''}</strong><small>${item.rarity} · ${SLOT_LABEL[item.slot]} · Lv.${item.level} · 評価 ${gearRating(item)}</small><div>攻撃 ${item.power} / HP ${item.hp} / 防御 ${item.defense}</div>${item.weapon?`<div>${WEAPON_LABEL[item.weapon]}</div>`:''}${item.set?`<small>${SET_LABEL[item.set]}セット</small>`:''}${item.affixes.map((a,i)=>`<small style="color:#a7f3d0">${AFFIX_LABEL[a.id]} +${a.value} ${actions?`<button class="chip-btn" data-gear-action="reroll" data-gear-id="${item.id}" data-affix-index="${i}" ${item.locked||loot.shards<rerollCost(item)?'disabled':''}>再抽選 (${rerollCost(item)})</button>`:''}</small>`).join('')}<small>${escapeHtml(item.source)}</small>${actions?`<div class="gear-actions"><button class="chip-btn" data-gear-action="${eq?'unequip':'equip'}" data-gear-id="${item.id}">${eq?'装備解除':'装備'}</button><button class="chip-btn" data-gear-action="lock" data-gear-id="${item.id}">${item.locked?'🔒解除':'🔓保護'}</button><button class="chip-btn" data-gear-action="upgrade" data-gear-id="${item.id}" ${item.upgrade>=10||loot.shards<upgradeCost(item)?'disabled':''}>強化 (${upgradeCost(item)})</button><button class="chip-btn" data-gear-action="awaken" data-gear-id="${item.id}" ${item.locked||item.awakened||item.upgrade<10||loot.shards<awakenCost(item)?'disabled':''}>覚醒 (${awakenCost(item)})</button><button class="chip-btn" data-gear-action="salvage" data-gear-id="${item.id}" ${eq||item.locked?'disabled':''}>分解 +${salvageValue(item)}</button></div>`:''}</article>`;
   }
   private renderReceipt(){
     if(this.advRun?.phase==='won')return '<div class="rpg-panel interactive" style="padding:12px">勝利！<button class="rpg-btn" id="claim-loot">戦利品を受け取る</button></div>';
@@ -430,7 +441,7 @@ export class WorldModesController {
   }
   private renderGearView(){
     const loot=apiClient.getWorldProgress().loot??emptyLoot(),stats=statsForLoot(loot);
-    return `<section class="rpg-panel interactive loot-drop"><h2>⚒ 装備・鍛冶屋</h2><p>装備は冒険戦闘専用。タイピング練習・対戦には影響しません。</p><div class="gear-slots">${SLOTS.map(slot=>{const it=loot.items.find(x=>x.id===loot.equipped[slot]);return `<div><small>${SLOT_LABEL[slot]}</small><strong style="color:${it?RARITY_COLOR[it.rarity]:'#94a3b8'}">${it?escapeHtml(it.name):'未装備'}</strong></div>`;}).join('')}</div><p>攻撃 +${stats.power}　最大HP ${stats.hp}　防御 ${stats.defense}　💎 強化素材 ${loot.shards}</p>${Object.entries(stats.sets).map(([k,v])=>`<p>${SET_LABEL[k as keyof typeof SET_LABEL]} ${v}/3　${v>=3?'発動中：'+SET_EFFECT[k as keyof typeof SET_EFFECT]:'未発動'}</p>`).join('')}<h3>所持装備 ${loot.items.length}/120</h3><div class="loot-grid">${[...loot.items].sort((a,b)=>gearRating(b)-gearRating(a)).map(x=>this.gearCard(x,true)).join('')||'<p>モンスターを倒して最初の装備を手に入れよう！</p>'}</div></section>`;
+    return `<section class="rpg-panel interactive loot-drop"><h2>⚒ 装備・鍛冶屋</h2><p>装備は冒険戦闘専用。タイピング練習・対戦には影響しません。</p><div class="gear-slots">${SLOTS.map(slot=>{const it=loot.items.find(x=>x.id===loot.equipped[slot]);return `<div><small>${SLOT_LABEL[slot]}</small><strong style="color:${it?RARITY_COLOR[it.rarity]:'#94a3b8'}">${it?escapeHtml(it.name):'未装備'}</strong></div>`;}).join('')}</div><p>攻撃 +${stats.power}　最大HP ${stats.hp}　防御 ${stats.defense}　💎 強化素材 ${loot.shards}</p>${Object.entries(stats.sets).map(([k,v])=>`<p>${SET_LABEL[k as keyof typeof SET_LABEL]} ${v}/3　${v>=3?'発動中：'+SET_EFFECT[k as keyof typeof SET_EFFECT]:'未発動'}</p>`).join('')}<details><summary>モンスター図鑑・討伐数</summary>${Object.entries(loot.enemyKills??{}).map(([name,kills])=>`<p>${escapeHtml(name)} × ${kills}</p>`).join('')||'<p>討伐で登録されます</p>'}</details><h3>所持装備 ${loot.items.length}/120</h3><div class="loot-grid">${[...loot.items].sort((a,b)=>gearRating(b)-gearRating(a)).map(x=>this.gearCard(x,true)).join('')||'<p>モンスターを倒して最初の装備を手に入れよう！</p>'}</div></section>`;
   }
 
   private renderLifeView(): string {
@@ -602,11 +613,12 @@ export class WorldModesController {
       btn.addEventListener('click', () => {
         soundManager.playSfx('btn_click');
         const found = WORLD_AREAS.find((a) => a.id === btn.dataset.selectArea);
-        if (found) this.selectedArea = found;
+        if (found) {this.selectedArea = found;this.advDifficulty='NORMAL';}
         this.render();
       });
     });
 
+    this.overlay.querySelector<HTMLSelectElement>('#adv-difficulty')?.addEventListener('change',e=>{this.advDifficulty=(e.target as HTMLSelectElement).value as AdventureDifficulty;});
     this.overlay.querySelector('#btn-adv-mob')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');
       void this.startAdventureBattle(this.selectedArea, 'hunt');
@@ -619,7 +631,7 @@ export class WorldModesController {
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-dungeon]').forEach(b=>b.onclick=()=>void this.startAdventureBattle(this.selectedArea,b.dataset.dungeon as AdventureMode));
     this.overlay.querySelector<HTMLButtonElement>('#claim-loot')?.addEventListener('click',()=>void this.claimVictory());
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-gear-action]').forEach(b=>b.onclick=async()=>{
-      if(this.advBusy)return;const action=b.dataset.gearAction as 'equip'|'unequip'|'lock'|'upgrade'|'salvage'|'reroll';if(action==='salvage'&&!confirm('この装備を分解しますか？'))return;if(action==='reroll'&&!confirm('素材を消費してこの特殊効果を変更しますか？'))return;this.advBusy=true;
+      if(this.advBusy)return;const action=b.dataset.gearAction as 'equip'|'unequip'|'lock'|'upgrade'|'salvage'|'reroll'|'awaken';if(action==='salvage'&&!confirm('この装備を分解しますか？'))return;if(action==='reroll'&&!confirm('素材を消費してこの特殊効果を変更しますか？'))return;this.advBusy=true;
       try{await apiClient.gearAction(action,b.dataset.gearId!,Number(b.dataset.affixIndex??0));this.errorMsg='';await this.cb.onProfileUpdated();}catch(e){this.errorMsg=e instanceof Error?e.message:'操作失敗';}finally{this.advBusy=false;this.render();}
     });
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-life-act]').forEach((btn) => {
