@@ -2,7 +2,7 @@ import {randomInt,randomUUID} from 'node:crypto';
 import {BATTLE_NORMAL_WORDS} from '../../../shared/constants/gameCenterData.js';
 import {WORLD_AREAS} from '../../../shared/constants/worldData.js';
 import {RomajiTypingFSM} from '../../../shared/typing/romajiEngine.js';
-import {ADVENTURE_SKILLS,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_ATTACK,DIFFICULTY_INTERVAL,DIFFICULTY_BURST,DIFFICULTY_PROMPT,type AdventureEnemy,type AdventureDifficulty,type AdventureSkill,type AdventureState,type AdventureMode,type GearStats,type DungeonChoice} from '../../../shared/loot/gear.js';
+import {ADVENTURE_SKILLS,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_ATTACK,DIFFICULTY_INTERVAL,DIFFICULTY_BURST,type AdventureEnemy,type AdventureDifficulty,type AdventureSkill,type AdventureState,type AdventureMode,type GearStats,type DungeonChoice} from '../../../shared/loot/gear.js';
 export interface AdventureRun extends AdventureState {lastTurnAt:number;burn:number;revengeReady:boolean;}
 // Dedicated PvE prompts: long training sentences should not be used as combat spells.
 const words=(readings:string[])=>readings.map(reading=>({display:reading,reading}));
@@ -14,36 +14,10 @@ const keyLength=(reading:string)=>new RomajiTypingFSM(reading).getDisplayState()
 const normalWords=BATTLE_NORMAL_WORDS.filter(q=>{const len=keyLength(q.reading);return len>=5&&len<=10;});
 const dualWords=normalWords.filter(q=>keyLength(q.reading)<=7);
 const pick=<T>(pool:T[])=>pool[randomInt(pool.length)];
-// Pick additional complete Japanese words to hit the requested displayed romaji length.
-const suffixWords=words(['え','ひ','あお','いえ','うみ','かい','こえ','てき','そら','かぜ','ほし','ひかり','ほのお','みずのたて','まほうのや','こおりのかべ','ほしのまほう','てきのこうげき','ひかりのまほう','ほのおのつるぎ','まほうのちから','まもりのまほう','しんぴのかがやき','てんくうのいかり','せいなるひかりのや','ほしぞらのまほうじん']);
-const suffixBank=[...suffixWords,...normalWords,...heavyWords,...guardWords,...healWords,...ultimateWords];
-type SpellPrompt={display:string;reading:string};
-const suffixByLength=new Map<number,SpellPrompt[]>();
-const addSuffix=(w:SpellPrompt)=>{const len=keyLength(w.reading);const bucket=suffixByLength.get(len)??[];bucket.push(w);suffixByLength.set(len,bucket);};
-for(const w of suffixBank)addSuffix(w);
-// Precompute complete-word pairs, including different starting kana, for boundary cases.
-for(const a of suffixWords)for(const b of suffixWords){
- const reading=a.reading+b.reading;
- addSuffix({display:a.display+'・'+b.display,reading});
-}
-export function extendPrompt(q:SpellPrompt,factor:number){
- const baseLen=keyLength(q.reading),target=Math.round(baseLen*factor);
- if(target===baseLen)return {display:q.display,reading:q.reading};
- // Keep the separator in display only. The FSM must see the actual next kana
- // to choose the correct ん spelling at the word boundary.
- const extra=target-baseLen;
- const candidates=[...(suffixByLength.get(extra)??[]),...(suffixByLength.get(extra+1)??[])];
- const start=candidates.length?randomInt(candidates.length):0;
- for(let i=0;i<candidates.length;i++){
-  const w=candidates[(start+i)%candidates.length],reading=q.reading+w.reading;
-  if(keyLength(reading)===target)return {display:q.display+'・'+w.display,reading};
- }
- throw Error('冒険問題の長さを調整できません。');
-}
-function promptSet(s:GearStats,difficulty:AdventureDifficulty='NORMAL'):AdventureState['questions']{
+// All difficulty ranks use the same skill-specific prompt pools.
+function promptSet(s:GearStats):AdventureState['questions']{
  const normal=s.weapon==='dual'&&dualWords.length?dualWords:normalWords;
- const factor=DIFFICULTY_PROMPT[DIFFICULTIES.indexOf(difficulty)];
- return {normal:extendPrompt(pick(normal),factor),heavy:extendPrompt(pick(heavyWords),factor),guard:extendPrompt(pick(guardWords),factor),heal:extendPrompt(pick(healWords),factor),ultimate:extendPrompt(pick(ultimateWords),factor)};
+ return {normal:pick(normal),heavy:pick(heavyWords),guard:pick(guardWords),heal:pick(healWords),ultimate:pick(ultimateWords)};
 }
 const rank=(r:AdventureRun)=>Math.max(0,DIFFICULTIES.indexOf(r.difficulty??'NORMAL'));
 function enemyInterval(r:AdventureRun,first=false){
@@ -81,7 +55,7 @@ function startFight(r:AdventureRun,boss:boolean,elite:boolean,now:number){
   return {id:'enemy-'+r.room+'-'+i,name:i===0?(r.secretName??(boss?area.bossName:area.monsterName)):role==='healer'?'回復術師':role==='tank'?'重装兵':role==='striker'?'奇襲兵':area.monsterName+' '+(i+1),role,hp,maxHp:hp,nextAttackAt:now+enemyInterval(r,true)+i*Math.round(2800*DIFFICULTY_INTERVAL[p]),burn:0,hitsPerBurst,hitsRemaining:hitsPerBurst,attackIntervalMs:enemyInterval(r),attackPower:role==='healer'?0:enemyAttackPower(r,role)};
  });
  r.guard=false;r.burn=0;r.revengeReady=false;syncEnemies(r);
- r.questions=promptSet(r.stats,r.difficulty);r.turn++;r.lastTurnAt=now;syncEnemies(r);
+ r.questions=promptSet(r.stats);r.turn++;r.lastTurnAt=now;syncEnemies(r);
  r.message=(boss?'ボス':elite?'精鋭':'モンスター')+' '+size+'体出現！'+(modifier?' 変異：'+modifier:'');
 }
 export function createAdventure(areaId:string,mode:AdventureMode,stats:GearStats,now=Date.now(),difficulty:AdventureDifficulty='NORMAL'):AdventureRun{
@@ -182,6 +156,6 @@ export function performAdventureAction(r:AdventureRun,turn:number,skill:Adventur
   if(a.vampire)r.heroHp=Math.min(r.maxHp,r.heroHp+Math.ceil(total*a.vampire/100));
  }
  if(skill==='ultimate')r.energy=0;else r.energy=Math.min(4,r.energy+1+((a.overflow??0)>=20&&r.turn%2===0?1:0));
- r.turn++;r.questions=promptSet(s,r.difficulty);
+ r.turn++;r.questions=promptSet(s);
  if(r.enemyHp<=0)winFight(r,now);return r;
 }

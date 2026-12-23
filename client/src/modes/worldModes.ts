@@ -1,4 +1,4 @@
-import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_REWARD,DIFFICULTY_ATTACK,DIFFICULTY_INTERVAL,DIFFICULTY_BURST,DIFFICULTY_PROMPT,type AdventureDifficulty,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
+import { SLOTS,SLOT_LABEL,RARITY_COLOR,AFFIX_LABEL,SET_LABEL,SET_EFFECT,WEAPON_LABEL,emptyLoot,statsForLoot,gearRating,upgradeCost,salvageValue,rerollCost,awakenCost,DIFFICULTIES,DIFFICULTY_HP,DIFFICULTY_REWARD,DIFFICULTY_ATTACK,DIFFICULTY_INTERVAL,DIFFICULTY_BURST,type AdventureDifficulty,type AdventureState,type AdventureSkill,type AdventureMode,type DungeonChoice,type LootReceipt,type GearItem } from '../../../shared/loot/gear.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { petLevel, petAffinity } from '../../../shared/constants/evolution.js';
 import { setTypingSpans } from '../services/typingHud.js';
@@ -619,7 +619,7 @@ export class WorldModesController {
     });
 
     const difficultySelect=this.overlay.querySelector<HTMLSelectElement>('#adv-difficulty');
-    const updateDifficulty=()=>{const i=DIFFICULTIES.indexOf(this.advDifficulty),info=this.overlay.querySelector('#difficulty-info');if(info)info.textContent='攻撃間隔 '+Math.round(DIFFICULTY_INTERVAL[i]*100)+'%・最大 '+DIFFICULTY_BURST[i]+'連撃・問題 ×'+DIFFICULTY_PROMPT[i]+'・素材 ×'+DIFFICULTY_REWARD[i];};
+    const updateDifficulty=()=>{const i=DIFFICULTIES.indexOf(this.advDifficulty),info=this.overlay.querySelector('#difficulty-info');if(info)info.textContent='攻撃間隔 '+Math.round(DIFFICULTY_INTERVAL[i]*100)+'%・最大 '+DIFFICULTY_BURST[i]+'連撃・素材 ×'+DIFFICULTY_REWARD[i];};
     difficultySelect?.addEventListener('change',e=>{this.advDifficulty=(e.target as HTMLSelectElement).value as AdventureDifficulty;updateDifficulty();});updateDifficulty();
     this.overlay.querySelector('#btn-adv-mob')?.addEventListener('click', () => {
       soundManager.playSfx('btn_click');

@@ -119,23 +119,16 @@ test('difficulty increases each attacker power, frequency and burst count',async
  assert.equal(r.heroHp,10000-4*e.attackPower);assert.equal(e.hitsRemaining,4);
  assert.equal(e.nextAttackAt,first+3*720+e.attackIntervalMs);
 });
-test('all difficulty prompts are typeable and IMPOSSIBLE doubles base romaji length',async()=>{
- const {DIFFICULTIES,DIFFICULTY_PROMPT}=await import('../server-build/shared/loot/gear.js');
- const {extendPrompt}=await import('../server-build/server/src/games/adventure.js');
- const measure=q=>new RomajiTypingFSM(q.reading).getDisplayState().remainingRomaji.length;
- for(let i=0;i<100;i++){
-  const base=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000,'NORMAL');
-  for(const q of Object.values(base.questions))for(const factor of DIFFICULTY_PROMPT){
-   const extended=extendPrompt(q,factor),fsm=new RomajiTypingFSM(extended.reading);
-   const keys=fsm.getDisplayState().remainingRomaji;
-   assert.equal(keys.length,Math.round(measure(q)*factor));
+test('all difficulties keep standard typing lengths including longer guard prompts',async()=>{
+ const {DIFFICULTIES}=await import('../server-build/shared/loot/gear.js');
+ const ranges=[['normal',5,10],['heavy',11,14],['guard',9,14],['heal',4,7],['ultimate',17,19]];
+ for(const difficulty of DIFFICULTIES)for(let i=0;i<50;i++){
+  const r=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000,difficulty);
+  for(const [skill,min,max] of ranges){
+   const fsm=new RomajiTypingFSM(r.questions[skill].reading),keys=fsm.getDisplayState().remainingRomaji;
+   assert.ok(keys.length>=min&&keys.length<=max,difficulty+' '+skill+': '+keys);
    for(const k of keys)assert.equal(fsm.handleKey(k).hit,true);
    assert.equal(fsm.isComplete(),true);
   }
- }
- for(const difficulty of DIFFICULTIES){
-  const r=createAdventure('START_TOWN','hunt',statsForLoot(emptyLoot()),1000,difficulty);
-  const fsm=new RomajiTypingFSM(r.questions.guard.reading);const keys=fsm.getDisplayState().remainingRomaji;
-  assert.ok(keys.length>=Math.round(9*DIFFICULTY_PROMPT[DIFFICULTIES.indexOf(difficulty)]));
  }
 });
