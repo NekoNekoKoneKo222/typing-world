@@ -27,27 +27,29 @@ function enemyInterval(r:AdventureRun,first=false){
 function startFight(r:AdventureRun,boss:boolean,elite:boolean,now:number){
  const area=WORLD_AREAS.find(a=>a.id===r.areaId)!;
  r.phase='fight';r.choices=[];r.isBoss=boss;r.isElite=elite;
- const mult=elite?1.6:r.mode==='hard'?1.25:1;
+ const mult=(elite?1.6:r.mode==='hard'?1.25:1)*(r.mode==='endless'?1+Math.min(8,(r.room-1)*.12):1);
  r.enemyMaxHp=Math.round((boss?area.bossHp:area.monsterHp)*mult);r.enemyHp=r.enemyMaxHp;r.guard=false;r.burn=0;r.revengeReady=false;
  r.questions=promptSet(r.stats);r.turn++;r.lastTurnAt=now;r.nextAttackAt=now+enemyInterval(r,true);
  r.message=boss?'ボスが出現！':elite?'精鋭モンスター！':'モンスターが出現！';
 }
 export function createAdventure(areaId:string,mode:AdventureMode,stats:GearStats,now=Date.now()):AdventureRun{
- const area=WORLD_AREAS.find(a=>a.id===areaId);if(!area||!['hunt','boss','short','standard','hard'].includes(mode))throw Error('不明な冒険モード');
- const rooms=mode==='short'?3:mode==='standard'?5:mode==='hard'?8:1;
- const duration=mode==='short'?180000:mode==='standard'?300000:mode==='hard'?600000:150000;
+ const area=WORLD_AREAS.find(a=>a.id===areaId);if(!area||!['hunt','boss','short','standard','hard','endless'].includes(mode))throw Error('不明な冒険モード');
+ const rooms=mode==='short'?3:mode==='standard'?5:mode==='hard'?8:mode==='endless'?9999:1;
+ const duration=mode==='short'?180000:mode==='standard'?300000:mode==='hard'?600000:mode==='endless'?150000:150000;
  const r:AdventureRun={id:randomUUID(),areaId,mode,phase:'fight',room:1,rooms,choices:[],enemyHp:0,enemyMaxHp:0,heroHp:stats.hp,maxHp:stats.hp,guard:false,energy:0,heals:mode==='hard'?3:2,turn:0,questions:promptSet(stats),startedAt:now,deadline:now+duration,serverNow:now,nextAttackAt:0,message:'',correct:0,miss:0,combo:0,maxCombo:0,stats,isBoss:false,isElite:false,treasures:0,fights:0,eliteWins:0,minHp:stats.hp,lastHit:0,lastTurnAt:now,burn:0,revengeReady:false};
  startFight(r,mode==='boss',false,now);return r;
 }
 function nextRoom(r:AdventureRun,now:number){
  if(r.room>=r.rooms){r.phase='won';r.message='攻略成功！ 戦利品を受け取ろう。';return;}
  r.room++;r.phase='choice';r.nextAttackAt=0;r.choices=r.room===r.rooms?['fight']:['elite',pick<DungeonChoice>(['rest','chest','trap','merchant','fight'])];
+ if(r.mode==='endless'){r.deadline=now+150000;if(r.room%5===0)r.choices=['fight'];r.choices.push('exit');}
  r.message='次の部屋を選択';
 }
 function winFight(r:AdventureRun,now:number){r.fights++;if(r.isElite)r.eliteWins++;nextRoom(r,now);}
 export function chooseDungeonRoom(r:AdventureRun,choice:DungeonChoice,now=Date.now()){
  advanceAdventure(r,now);if(r.phase!=='choice'||!r.choices.includes(choice))throw Error('部屋を選択できません。');
- if(r.room===r.rooms){startFight(r,true,false,now);return r;}
+ if(choice==='exit'&&r.mode==='endless'){r.phase='won';r.message='戦利品を持って帰還！';return r;}
+ if(r.room===r.rooms||r.mode==='endless'&&r.room%5===0){startFight(r,true,false,now);return r;}
  if(choice==='fight'||choice==='elite'){startFight(r,false,choice==='elite',now);return r;}
  if(choice==='rest'){r.heroHp=Math.min(r.maxHp,r.heroHp+Math.round(r.maxHp*.35));r.heals=Math.min(3,r.heals+1);}
  if(choice==='chest')r.treasures++;
@@ -57,7 +59,7 @@ export function chooseDungeonRoom(r:AdventureRun,choice:DungeonChoice,now=Date.n
 }
 export function advanceAdventure(r:AdventureRun,now=Date.now()){
  if(r.phase==='won'||r.phase==='lost')return r;r.serverNow=now;
- if(now>=r.deadline){r.phase='lost';r.message='時間切れ！';return r;}
+ if(now>=r.deadline){r.phase=r.mode==='endless'&&r.fights>0?'won':'lost';if(r.phase==='won'&&r.enemyHp>0)r.isBoss=false;r.message=r.phase==='won'?'探索終了！ 戦利品を持ち帰る。':'時間切れ！';return r;}
  if(r.phase!=='fight')return r;
  const area=WORLD_AREAS.find(a=>a.id===r.areaId)!;
  while(now>=r.nextAttackAt&&r.phase==='fight'){
@@ -66,7 +68,7 @@ export function advanceAdventure(r:AdventureRun,now=Date.now()){
   if(r.guard){const reflect=aff.guardian??0;r.enemyHp=Math.max(0,r.enemyHp-reflect);r.message='防御成功！'+(reflect?' 反撃 '+reflect:'');}
   else{r.heroHp=Math.max(0,r.heroHp-damage);r.minHp=Math.min(r.minHp,r.heroHp);r.revengeReady=true;r.message='敵から '+damage+' ダメージ！';}
   r.guard=false;r.nextAttackAt+=enemyInterval(r);
-  if(r.heroHp<=0){r.phase='lost';r.message='敗北… 装備を見直して再挑戦！';}
+  if(r.heroHp<=0){r.phase=r.mode==='endless'&&r.fights>0?'won':'lost';if(r.phase==='won')r.isBoss=false;r.message=r.phase==='won'?'探索終了！ 戦利品を持ち帰る。':'敗北… 装備を見直して再挑戦！';}
   else if(r.enemyHp<=0)winFight(r,now);
  }return r;
 }

@@ -14,7 +14,7 @@ export type GearSet='flame'|'frost'|'rogue'|'holy'|'mage'|'travel';
 export const SET_LABEL:Record<GearSet,string>={flame:'炎竜',frost:'氷結',rogue:'盗賊',holy:'聖騎士',mage:'魔導士',travel:'旅人'};
 export const SET_EFFECT:Record<GearSet,string>={flame:'強魔法威力 +20%',frost:'敵攻撃間隔 +15%',rogue:'通常攻撃 +15%',holy:'最大HP +20・回復 +10',mage:'必殺技威力 +25%',travel:'素材 +20%'};
 export interface GearItem {id:string;template:string;name:string;slot:GearSlot;rarity:Rarity;level:number;upgrade:number;power:number;hp:number;defense:number;weapon?:WeaponType;set?:GearSet;affixes:{id:AffixId;value:number}[];locked:boolean;source:string;}
-export interface LootProgress {items:GearItem[];equipped:Partial<Record<GearSlot,string>>;shards:number;victories:number;bossVictories:number;dungeonClears:number;highestTier:number;secretUnlocked:string[];lastReceipt?:LootReceipt;}
+export interface LootProgress {items:GearItem[];equipped:Partial<Record<GearSlot,string>>;shards:number;victories:number;bossVictories:number;dungeonClears:number;highestTier:number;bestEndlessFloor?:number;secretUnlocked:string[];lastReceipt?:LootReceipt;}
 export interface LootReceipt {runId:string;coins:number;exp:number;materialId:string;materialQty:number;items:GearItem[];overflowShards:number;shards:number;message:string;}
 export interface GearStats {power:number;hp:number;defense:number;weapon:WeaponType;affixes:Partial<Record<AffixId,number>>;sets:Partial<Record<GearSet,number>>;normalMult:number;heavyMult:number;ultimateMult:number;healing:number;attackInterval:number;materialMult:number;}
 export interface GearTemplate {id:string;name:string;slot:GearSlot;weapon?:WeaponType;set?:GearSet}
@@ -22,6 +22,7 @@ const WEAPONS:GearTemplate[]=[{id:'blade',name:'旅人の剣',slot:'weapon',weap
 export const GEAR_TEMPLATES:GearTemplate[]=[...WEAPONS,...(Object.keys(SET_LABEL) as GearSet[]).flatMap(set=>SLOTS.filter(slot=>slot!=='weapon').map(slot=>({id:set+'-'+slot,name:SET_LABEL[set]+'の'+({head:'兜',body:'鎧',legs:'靴',accessory:'指輪',relic:'魔導具'} as Record<string,string>)[slot],slot,set})))];
 export function emptyLoot():LootProgress{return {items:[],equipped:{},shards:0,victories:0,bossVictories:0,dungeonClears:0,highestTier:0,secretUnlocked:[]};}
 export function upgradeCost(item:GearItem){return (item.upgrade+1)*3+RARITIES.indexOf(item.rarity)*2;}
+export function rerollCost(item:GearItem){return 5+RARITIES.indexOf(item.rarity)*2;}
 export function salvageValue(item:GearItem){return 1+RARITIES.indexOf(item.rarity)*2+item.upgrade*2;}
 export function gearRating(item:GearItem){return Math.round((item.power*3+item.hp+item.defense*4+item.affixes.reduce((sum,a)=>sum+a.value,0))*(1+item.upgrade*.1));}
 export function statsForLoot(loot:LootProgress):GearStats {
@@ -33,9 +34,9 @@ export function statsForLoot(loot:LootProgress):GearStats {
 }
 export type AdventureSkill='normal'|'heavy'|'guard'|'heal'|'ultimate';
 export const ADVENTURE_SKILLS:AdventureSkill[]=['normal','heavy','guard','heal','ultimate'];
-export type AdventureMode='hunt'|'boss'|'short'|'standard'|'hard';
+export type AdventureMode='hunt'|'boss'|'short'|'standard'|'hard'|'endless';
 export type AdventurePhase='fight'|'choice'|'won'|'lost';
-export type DungeonChoice='fight'|'elite'|'rest'|'chest'|'trap'|'merchant';
+export type DungeonChoice='fight'|'elite'|'rest'|'chest'|'trap'|'merchant'|'exit';
 export interface AdventureState {
  id:string;areaId:string;mode:AdventureMode;phase:AdventurePhase;room:number;rooms:number;choices:DungeonChoice[];enemyHp:number;enemyMaxHp:number;heroHp:number;maxHp:number;guard:boolean;energy:number;heals:number;turn:number;questions:Record<AdventureSkill,{display:string;reading:string}>;startedAt:number;deadline:number;serverNow:number;nextAttackAt:number;message:string;correct:number;miss:number;combo:number;maxCombo:number;stats:GearStats;isBoss:boolean;isElite:boolean;treasures:number;fights:number;eliteWins:number;minHp:number;lastHit:number;
 }

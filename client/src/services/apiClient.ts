@@ -86,6 +86,7 @@ class ApiClient {
   async markGiftsRead(){return this.call('markGiftsRead');}
   async setSchoolMode(enabled:boolean){return this.call('setSchoolMode',[enabled]);}
   async createTypingEvent(name:string,target:number,minutes:number){return this.call('createTypingEvent',[name,target,minutes]);}
+  getWorldRaid():{day:string;hp:number;maxHp:number}|null{return this.data?.worldRaid??null;}
   getWorldProgress():PlayerWorldProgress{return this.data.progress;}
   getActiveEvent():SeasonalEventConfig{return this.data.event;}
   getEventBanner():EventBannerInfo{return this.data.banner;}

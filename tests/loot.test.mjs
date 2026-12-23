@@ -59,3 +59,18 @@ test('short recovery spell restores 45 HP without requiring a long sentence',()=
  performAdventureAction(r,r.turn,'heal',type(r,'heal'),9000);
  assert.equal(r.heroHp,70);assert.equal(r.heals,1);
 });
+
+test('endless dungeon cashout and escalating floors',()=>{
+ const r=createAdventure('START_TOWN','endless',statsForLoot(emptyLoot()),1000);
+ performAdventureAction(r,r.turn,'heavy',type(r,'heavy'),5000);assert.equal(r.phase,'choice');assert.equal(r.room,2);assert.ok(r.choices.includes('exit'));
+ chooseDungeonRoom(r,'exit',6000);assert.equal(r.phase,'won');
+ const x=createAdventure('START_TOWN','endless',statsForLoot(emptyLoot()),1000);
+ performAdventureAction(x,x.turn,'heavy',type(x,'heavy'),5000);chooseDungeonRoom(x,'elite',6000);assert.ok(x.enemyMaxHp>90);advanceAdventure(x,x.deadline);assert.equal(x.phase,'won');
+});
+test('affix reroll changes only the chosen slot',async()=>{
+ const {rerollGearAffix}=await import('../server-build/server/src/games/loot.js');
+ const item=rollGear(0,false,'test',n=>0,GEAR_TEMPLATES[0],'SECRET');
+ const before=structuredClone(item);rerollGearAffix(item,1,n=>0);
+ assert.notEqual(item.affixes[1].id,before.affixes[1].id);assert.deepEqual(item.affixes[0],before.affixes[0]);assert.equal(item.id,before.id);assert.equal(item.power,before.power);assert.equal(item.rarity,before.rarity);
+ assert.throws(()=>rerollGearAffix(item,99));
+});

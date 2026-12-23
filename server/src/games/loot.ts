@@ -19,3 +19,11 @@ export function secretGear(loot:LootProgress,run:AdventureState,tier:number,allB
  const out:GearItem[]=[];for(const [id,name,ok] of rules){if(ok&&!loot.secretUnlocked.includes(id)&&loot.items.length+out.length<INVENTORY_LIMIT){loot.secretUnlocked.push(id);out.push(rollGear(tier,true,'隠し実績',undefined,{id:'secret-'+id,name,slot:id==='unyielding'?'body':'weapon',weapon:id==='world'?'book':id==='unyielding'?undefined:'sword'},'SECRET'));}}return out;
 }
 export {emptyLoot};
+
+export function rerollGearAffix(item:GearItem,index:number,rng=(n:number)=>randomInt(n)){
+ if(!Number.isInteger(index)||index<0||index>=item.affixes.length)throw Error('特殊効果が見つかりません。');
+ const rank=RARITIES.indexOf(item.rarity),tier=Math.max(0,Math.min(7,Math.floor((item.level-1-rank)/3)));
+ const available=AFFIXES.filter(id=>!item.affixes.some(a=>a.id===id));
+ item.affixes[index]={id:available[rng(available.length)],value:3+rank*2+tier+rng(5)};
+ return item;
+}

@@ -90,4 +90,18 @@ test('auth, registration, roles, race, saving and restart',async()=>{try{
  assert.equal((await rpc('setSchoolMode',[true],token)).status,200);assert.equal((await rpc('startAdventure',['START_TOWN','hunt'],uid)).status,400);
  assert.equal((await rpc('setSchoolMode',[false],token)).status,200);
 
+
+ // Custom multiplayer settings and authoritative shared team state through the actual HTTP API.
+ const escape=await rpc('createOnlineRoom',['脱出テスト','TYPING_ESCAPE',false,2,60,'easy'],uid);
+ assert.equal(escape.status,200);assert.equal(escape.result.durationSec,60);assert.equal(escape.result.difficulty,'easy');
+ assert.equal((await rpc('joinOnlineRoomByCode',[escape.result.roomCode],other)).status,200);
+ const esc=await rpc('startRoom',[escape.result.id],uid);assert.equal(esc.status,200);
+ const em=esc.result.arcade.matchId;
+ const ew=new RomajiTypingFSM(esc.result.matchQuestions[0].reading).getDisplayState().remainingRomaji;
+ await new Promise(r=>setTimeout(r,ew.length*50+150));
+ const hit=await rpc('submitArcadeWord',[escape.result.id,em,0,ew],uid);assert.equal(hit.status,200);assert.equal(hit.result.arcade.team.progress,1);
+ const peer=await rpc('roomInfo',[escape.result.id],other);assert.equal(peer.result.arcade.team.progress,1);
+ const repeated=await rpc('submitArcadeWord',[escape.result.id,em,0,ew],uid);assert.equal(repeated.status,200);assert.equal(repeated.result.arcade.team.progress,1);
+ assert.equal((await rpc('claimArcadeResult',[escape.result.id,em],other)).status,400);
+
  }finally{await stop();await rm(dir,{recursive:true,force:true});}});

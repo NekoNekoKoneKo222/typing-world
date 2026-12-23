@@ -291,7 +291,7 @@ export interface GameModeMeta {
 }
 
 // ==================== PHASE 3: ONLINE ROOMS & FRIENDS ====================
-export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE';
+export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE' | 'TYPING_ESCAPE' | 'SPELL_DUEL' | 'TYPING_DEFENSE' | 'CHAOS_COOKING' | 'TREASURE_RACE' | 'WORLD_RAID' | 'COOP_DUNGEON';
 
 export interface RoomParticipant {
   id: string;
@@ -308,13 +308,14 @@ export interface RoomParticipant {
 
 export type ArcadeAction = 'boost' | 'jam' | 'shield';
 export interface ArcadePlayer {
-  wordIndex: number; keys: number; charge: number; shield: boolean; eliminated: boolean;
-  lastWordAt: number; claimed: boolean;
+  wordIndex: number; keys: number; misses?:number; charge: number; shield: boolean; eliminated: boolean;
+  lastWordAt: number; claimed: boolean; hp?:number; damage?:number;
 }
 export interface ArcadeState {
   matchId: string; endsAt: number; serverNow: number;
   holderId?: string; fuseEndsAt?: number; event: string;
   players: Record<string, ArcadePlayer>;
+  team?: {progress:number;target:number;hp:number;maxHp:number;stage:number;stages:number;nextHazardAt:number;upgrades:number;cleared:boolean};
 }
 export interface OnlineRoomInfo {
   id: string;
@@ -327,6 +328,7 @@ export interface OnlineRoomInfo {
   hostId: string;
   participants: RoomParticipant[];
   botFill?: boolean;
+  durationSec?:number; difficulty?:'easy'|'normal'|'hard';
   arcade?: ArcadeState;
   matchStartedAt?: number;
   matchQuestions?: TypingQuestion[];
