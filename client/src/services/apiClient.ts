@@ -122,6 +122,8 @@ class ApiClient {
   async giftCosmetic(...args:Parameters<GameService['giftCosmetic']>):Promise<ReturnType<GameService['giftCosmetic']>> {return this.call('giftCosmetic',args);}
   async buyOrEquipCosmetic(...args:Parameters<GameService['buyOrEquipCosmetic']>):Promise<Awaited<ReturnType<GameService['buyOrEquipCosmetic']>>> {return this.call('buyOrEquipCosmetic',args);}
   async submitPartyOrEventSession(...args:Parameters<GameService['submitPartyOrEventSession']>):Promise<Awaited<ReturnType<GameService['submitPartyOrEventSession']>>> {return this.call('submitPartyOrEventSession',args);}
+  async setPartyLoadout(...args:Parameters<GameService['setPartyLoadout']>):Promise<OnlineRoomInfo>{return this.call('setPartyLoadout',args);}
+  async getPartyRanking(...args:Parameters<GameService['getPartyRanking']>):Promise<Awaited<ReturnType<GameService['getPartyRanking']>>>{return this.call('getPartyRanking',args);}
   async setCardDeck(id:string,deck:import('../../../shared/types/index.js').ArcadeAction[]):Promise<OnlineRoomInfo>{return this.call('setCardDeck',[id,deck]);}
   async findAccounts(query:string):Promise<{userId:string;accountCode:string;displayName:string;level:number;gear:number;className:string|null}[]>{return this.call('findAccounts',[query]);}
   async assignStudent(accountCode:string,classId:string):Promise<string>{return this.call('assignStudent',[accountCode,classId]);}

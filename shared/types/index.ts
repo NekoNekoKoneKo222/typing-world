@@ -291,7 +291,7 @@ export interface GameModeMeta {
 }
 
 // ==================== PHASE 3: ONLINE ROOMS & FRIENDS ====================
-export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE' | 'TYPING_ESCAPE' | 'SPELL_DUEL' | 'TYPING_DEFENSE' | 'CHAOS_COOKING' | 'TREASURE_RACE' | 'WORLD_RAID' | 'COOP_DUNGEON' | 'WORD_CARD' | 'TYPING_TOWER' | 'WORD_CONQUEST' | 'TYPING_FACTORY' | 'TYPING_SHOOTER' | 'TYPING_GHOST';
+export type RoomPlayMode = 'VERSUS_RACE' | 'COOP_BOSS' | 'PARTY_BOMB' | 'CHAOS_RACE' | 'TYPING_ESCAPE' | 'SPELL_DUEL' | 'TYPING_DEFENSE' | 'CHAOS_COOKING' | 'TREASURE_RACE' | 'WORLD_RAID' | 'COOP_DUNGEON' | 'WORD_CARD' | 'TYPING_TOWER' | 'WORD_CONQUEST' | 'TYPING_FACTORY' | 'TYPING_SHOOTER' | 'TYPING_GHOST' | 'TYPING_HEIST' | 'TYPING_DISASTER' | 'TYPING_ALCHEMY' | 'MONSTER_ARENA' | 'TYPING_ERROR' | 'TYPING_WAR' | 'PARTY_CUP';
 
 export interface RoomParticipant {
   id: string;
@@ -304,18 +304,19 @@ export interface RoomParticipant {
   score: number;
   cpm: number;
   avatarSkin: string;
-  cardDeck?: ArcadeAction[];
+  cardDeck?: ArcadeAction[]; advancedDeck?:string[]; loadout?:string; ghostIntervals?:number[];
 }
 
 export type ArcadeAction = 'boost' | 'jam' | 'shield';
 export interface ArcadePlayer {
   wordIndex: number; keys: number; misses?:number; charge: number; shield: boolean; eliminated: boolean;
-  lastWordAt: number; claimed: boolean; hp?:number; damage?:number; teamId?:number; cards?:ArcadeAction[];
+  lastWordAt: number; claimed: boolean; hp?:number; damage?:number; teamId?:number; cards?:ArcadeAction[]; combo?:number; bestCombo?:number; intervals?:number[]; bag?:number; bank?:number; materials?:number; armor?:number; energy?:number; element?:number; ghostIndex?:number; lastScore?:number;
 }
 export interface ArcadeState {
   matchId: string; endsAt: number; serverNow: number;
   holderId?: string; fuseEndsAt?: number; event: string;
   players: Record<string, ArcadePlayer>;
+  party?:{rule?:import('../games/party.js').PartyRule;nextRuleAt:number;rotate?:boolean;variant:string;nextEventAt:number;eventIndex:number;enemyHp?:number[];fort?:number[];orders?:number;resource?:number;bossParts?:number[];bombIds?:string[];bombType?:string;lastTick?:number};
   conquestTick?:number; territories?:number[]; teamScores?:number[]; winningTeam?:number;
   team?: {progress:number;target:number;hp:number;maxHp:number;stage:number;stages:number;nextHazardAt:number;upgrades:number;cleared:boolean};
 }
@@ -330,6 +331,9 @@ export interface OnlineRoomInfo {
   hostId: string;
   participants: RoomParticipant[];
   botFill?: boolean;
+  enhanced?:boolean; randomRules?:boolean; cpuLevel?:number; ghostFriend?:string;
+  cup?:{total:number;round:number;scores:Record<string,number>;history:{mode:RoomPlayMode;winnerId?:string;points:Record<string,number>}[];accountedMatch?:string;finished?:boolean};
+
   durationSec?:number; difficulty?:'easy'|'normal'|'hard';
   arcade?: ArcadeState;
   matchStartedAt?: number;
@@ -431,6 +435,7 @@ export interface CosmeticItem {
 export interface GiftNotice {id:string;itemId:string;from:string;at:string;read:boolean}
 export interface PlayerWorldProgress {
   loot?:LootProgress;
+  partyAchievements?:string[];partyMastery?:Partial<Record<RoomPlayMode,import('../games/party.js').PartyMastery>>;
   arcadeMatches?:number;arcadeWins?:number;bombWins?:number;chaosWins?:number;
   gifts?:GiftNotice[];
   petExp?:Record<string,number>;

@@ -1,3 +1,5 @@
+import {PARTY_CARDS,PARTY_COSMETICS,CPU_LEVELS,PARTY_MODES,partySeason,partyLevel,seasonalPartyCosmetic} from '../../shared/games/party.js';
+import {accountCup,nextCupMode,recordMastery} from './games/party.js';
 import {JOBS,ELEMENTS,TALENTS,RUNES,GEMS,PET_MONSTERS,type Job,type Element,type Talent,type Rune,type Gem,type BattlePet} from '../../shared/loot/strategy.js';
 import {createAdventure,advanceAdventure,performAdventureAction,chooseDungeonRoom,type AdventureRun} from './games/adventure.js';
 import {rollGear,storeGear,secretGear,INVENTORY_LIMIT,rerollGearAffix} from './games/loot.js';
@@ -155,7 +157,7 @@ export class GameService {
   private giftHistory:{actor:string;recipient:string;itemId:string;at:string}[]=[];
   private schoolMode=false;
   private customEvent:{name:string;targetCpm:number;endsAt:string;results:Record<string,{name:string;cpm:number}>}|null=null;
-  private catalog():CosmeticItem[]{return [...COSMETIC_CATALOG,...this.customCosmetics];}
+  private catalog():CosmeticItem[]{const ids=new Set<string>(['party-season-'+partySeason()]);for(const p of this.worldProgressByUser.values())for(const id of p.ownedCosmetics)if(id.startsWith('party-season-'))ids.add(id);return [...COSMETIC_CATALOG,...PARTY_COSMETICS,...[...ids].map(seasonalPartyCosmetic).filter((x):x is CosmeticItem=>!!x),...this.customCosmetics];}
   public isSchoolMode():boolean{return this.schoolMode;}
   public setSchoolMode(enabled:boolean):boolean{this.requireRole('ADMIN');this.schoolMode=enabled===true;return this.schoolMode;}
   public createCosmetic(category:string,name:string,color:string,description:string):CosmeticItem{this.requireRole('ADMIN');if(!['SKIN','PET','TITLE'].includes(category)||!name.trim()||name.length>32||!/^#[0-9a-f]{6}$/i.test(color)||this.customCosmetics.length>=200)throw Error('登録内容が不正です');const item:CosmeticItem={id:'custom-'+randomUUID(),category:category as CosmeticItem['category'],nameJa:name.trim(),description:description.slice(0,100),accentColor:color,glyph:category==='PET'?'PET':category==='SKIN'?'SKIN':'TITLE',priceCoins:0,giftOnly:true};this.customCosmetics.push(item);return item;}
@@ -716,7 +718,7 @@ export class GameService {
   }
 
   public listPublicRooms(): OnlineRoomInfo[] {
-    return Array.from(this.rooms.values()).filter((r) => r.isPublic && r.status!=='PLAYING' && this.isOnline(r.hostId));
+    return Array.from(this.rooms.values()).filter((r) => r.isPublic && !r.cup?.round && r.status!=='PLAYING' && this.isOnline(r.hostId));
   }
 
   public createOnlineRoom(
@@ -725,14 +727,16 @@ export class GameService {
     isPublic: boolean,
     maxPlayers = 8,
     durationSec=0,
-    difficulty:ChaosDifficulty='normal',
+    difficulty:ChaosDifficulty='normal', enhanced=false,randomRules=false,cpuLevel=4,cupRounds=3,ghostFriend='',
   ): OnlineRoomInfo {
     const user = this.getActiveUser();
     if (!user) throw new Error('ログインが必要です。');
-    if(!isChaosMode(playMode)&&!['VERSUS_RACE','COOP_BOSS','PARTY_BOMB','CHAOS_RACE'].includes(playMode))throw Error('不明な対戦モード');
+    if(!isChaosMode(playMode)&&!['VERSUS_RACE','COOP_BOSS','PARTY_BOMB','CHAOS_RACE','PARTY_CUP'].includes(playMode))throw Error('不明な対戦モード');
     let code=randomUUID().replace(/-/g,'').slice(0,8).toUpperCase();
     while([...this.rooms.values()].some(r=>r.roomCode===code))code=randomUUID().replace(/-/g,'').slice(0,8).toUpperCase();
     if(!Number.isInteger(maxPlayers)||maxPlayers<2||maxPlayers>8||durationSec!==0&&!ROOM_DURATIONS.includes(durationSec as typeof ROOM_DURATIONS[number])||!CHAOS_DIFFICULTIES.includes(difficulty))throw Error('ルーム設定が不正です。');
+    if(typeof enhanced!=='boolean'||typeof randomRules!=='boolean'||!Number.isInteger(cpuLevel)||cpuLevel<1||cpuLevel>10||![3,5,10].includes(cupRounds))throw Error('パーティー設定が不正です。');
+    if(ghostFriend&&(playMode!=='TYPING_GHOST'||!(this.friendsByUser.get(user.userId)??[]).includes(ghostFriend)))throw Error('登録済みのフレンドを指定してください。');
     const clampedMax = Math.min(isChaosMode(playMode)?CHAOS_CONFIG[playMode].maxPlayers:8,maxPlayers);
     const room: OnlineRoomInfo = {
       id: `room-${randomUUID()}`,
@@ -741,7 +745,9 @@ export class GameService {
       isPublic:playMode==='TYPING_GHOST'?false:isPublic,
       playMode,
       maxPlayers: clampedMax,
-      durationSec: durationSec||undefined, difficulty,
+      durationSec: durationSec||undefined, difficulty, enhanced:enhanced||playMode==='PARTY_CUP'||['TYPING_HEIST','TYPING_DISASTER','TYPING_ALCHEMY','MONSTER_ARENA','TYPING_ERROR','TYPING_WAR'].includes(playMode),randomRules,cpuLevel,ghostFriend:ghostFriend||undefined,
+      cup:playMode==='PARTY_CUP'?{total:cupRounds,round:0,scores:{},history:[]}:undefined,
+
       status: 'WAITING',
       hostId: user.userId,
       participants: [
@@ -773,6 +779,7 @@ export class GameService {
       throw new Error(`ルームコード「${norm}」が見つかりません。`);
     }
     if(room.playMode==='TYPING_GHOST'&&room.hostId!==user.userId)throw Error('ゴーストはソロ専用です。');
+    if(room.cup?.round&&!room.participants.some(p=>p.id===user.userId))throw Error('カップ進行中は途中参加できません。');
     if (room.status === 'PLAYING') throw new Error('試合中です。');
     if (!room.participants.some((p) => p.id === user.userId)) {
       if (room.participants.length >= room.maxPlayers) {
@@ -813,7 +820,7 @@ export class GameService {
       ready: true,
       progress: 0,
       score: 0,
-      cpm: 145 + Math.floor(Math.random() * 120),
+      cpm:room.enhanced?CPU_LEVELS[(room.cpuLevel??4)-1]:145 + Math.floor(Math.random() * 120),
       avatarSkin: 'student_blue',
     };
     room.participants.push(bot);
@@ -823,6 +830,15 @@ export class GameService {
   public setCardDeck(id:string,deck:ArcadeAction[]):OnlineRoomInfo {
     const r=this.roomInfo(id);if(r.playMode!=='WORD_CARD'||r.status==='PLAYING'||!Array.isArray(deck)||deck.length!==3||!deck.every(c=>['boost','shield','jam'].includes(c)))throw Error('デッキは3枚のカードを選んでください。');
     r.participants.find(p=>p.id===this.activeUserId)!.cardDeck=[...deck];return r;
+  }
+  public setPartyLoadout(id:string,deck:string[],loadout:string):OnlineRoomInfo{
+    const r=this.roomInfo(id);if(r.status==='PLAYING'||!Array.isArray(deck)||deck.length!==3||!deck.every(c=>PARTY_CARDS.some(x=>x.id===c))||!['slime','golem','dragon','heavy','rapid'].includes(loadout))throw Error('構築設定が不正です。');
+    if(r.playMode==='MONSTER_ARENA'&&['golem','dragon'].includes(loadout)&&!this.getWorldProgress().loot?.battlePets?.[loadout as BattlePet])throw Error('MONSTER TAMERで捕獲すると使用できます。');
+    const p=r.participants.find(p=>p.id===this.activeUserId)!;p.advancedDeck=[...deck];p.loadout=loadout;return r;
+  }
+  public getPartyRanking(mode:RoomPlayMode,scope:string,sort:string='score'){
+    const actor=this.requireRole('PLAYER');if(!PARTY_MODES.includes(mode as any)||!['GLOBAL','FRIENDS'].includes(scope)||!['score','wins','season','streak'].includes(sort))throw Error('ランキング設定が不正です。');
+    const friends=this.friendsByUser.get(actor.userId)??[];return [...this.users.values()].filter(u=>u.isActive&&(scope==='GLOBAL'||u.userId===actor.userId||friends.includes(u.userId))).map(u=>({id:u.userId,name:u.profile.displayName,mastery:this.worldProgressByUser.get(u.userId)?.partyMastery?.[mode]})).filter(x=>x.mastery).map(x=>({id:x.id,name:x.name,level:partyLevel(x.mastery!.xp),score:x.mastery!.bestScore,wins:x.mastery!.wins,season:x.mastery!.season===partySeason()?x.mastery!.seasonWins:0,streak:x.mastery!.bestStreak})).sort((a,b)=>b[sort as 'score'|'wins'|'season'|'streak']-a[sort as 'score'|'wins'|'season'|'streak']).slice(0,50);
   }
   public removeBotFromRoom(id:string,botId:string):OnlineRoomInfo{
     const r=this.roomInfo(id);if(r.hostId!==this.activeUserId||r.status==='PLAYING')throw Error('ホストのみ待機中に変更できます。');
@@ -1391,7 +1407,7 @@ export class GameService {
   private async persistActiveUser(): Promise<void> { /* persisted atomically by server after RPC */ }
   public roomInfo(id:string): OnlineRoomInfo {
     const room=this.rooms.get(id); if(!room || !room.participants.some(p=>p.id===this.activeUserId)) throw new Error('ルームに参加していません。');
-    if(isArcade(room)&&room.arcade){advanceArcade(room);return room;}
+    if(isArcade(room)&&room.arcade){advanceArcade(room);accountCup(room);return room;}
     if(room.status==='PLAYING' && room.matchStartedAt && Date.now()-room.matchStartedAt>=45000){room.status='FINISHED';room.winnerId=[...room.participants].sort((a,b)=>b.progress-a.progress||b.score-a.score)[0]?.id;}
     return room;
   }
@@ -1399,10 +1415,12 @@ export class GameService {
   public startRoom(id:string): OnlineRoomInfo {
     const r=this.roomInfo(id); if(r.hostId!==this.activeUserId) throw new Error('ホストのみ開始できます。'); if(r.status==='PLAYING') return r;
     if(isArcade(r)){
+      if(r.cup){if(r.cup.finished)throw Error('カップは終了しました。新規ルームを作成してください。');if(r.arcade&&r.participants.some(p=>!p.isBot&&!r.arcade!.players[p.id]?.claimed))throw Error('全員の結果受取を待ってください。');}
       if(r.arcade&&r.status==='FINISHED'&&!isCoopChaos(r.playMode))for(const p of r.participants){if(!p.isBot&&!r.arcade.players[p.id]?.claimed){const loot=this.worldProgressByUser.get(p.id)?.loot;if(loot)loot.arcadeStreak=0;}}
-      if(r.playMode==='TYPING_GHOST'){r.participants=r.participants.filter(p=>!p.isBot);if(r.participants.length===1){this.addBotToRoom(id);const bot=r.participants.find(p=>p.isBot)!;bot.displayName='自己ベスト・ゴースト';bot.cpm=Math.max(20,Math.min(1200,this.getActiveUser()!.stats.bestCpm||150));}}
+      if(r.playMode==='TYPING_GHOST'){r.participants=r.participants.filter(p=>!p.isBot);if(r.participants.length===1){this.addBotToRoom(id);const bot=r.participants.find(p=>p.isBot)!;const candidate=r.ghostFriend?this.users.get(r.ghostFriend):this.getActiveUser();const ghostUser=candidate?.isActive?candidate:undefined;const trace=ghostUser&&this.worldProgressByUser.get(ghostUser.userId)?.partyMastery?.TYPING_GHOST?.ghost;bot.displayName=r.ghostFriend?'フレンド・ゴースト':'自己ベスト・ゴースト';bot.cpm=Math.max(20,Math.min(1200,trace?.cpm||ghostUser?.stats.bestCpm||150));bot.ghostIntervals=trace?.intervals;}}
       if(r.participants.length<2){if(r.botFill===false)throw Error('2人以上必要です。BOT補充を有効にするか友達を招待してください。');this.addBotToRoom(id);}
       if(r.playMode==='WORD_CONQUEST'&&r.participants.length%2!==0){if(r.botFill===false||r.participants.length>=r.maxPlayers)throw Error('陣取りは同人数の2チームで遊べるよう偶数人必要です。');this.addBotToRoom(id);}
+      if(r.cup){r.playMode=nextCupMode(r);r.cup.round++;r.durationSec=r.durationSec||90;}
       const custom=isChaosMode(r.playMode)?chaosQuestions(r.playMode):null;
       const pool=this.getQuestions('WORD',{}).filter(q=>{const len=new RomajiTypingFSM(q.reading).getDisplayState().remainingRomaji.length;return len>=3&&len<=(r.playMode==='PARTY_BOMB'?9:16);});
       initArcade(r,custom??(pool.length?pool:this.getQuestions('WORD',{})).slice(0,28));return r;
@@ -1439,6 +1457,8 @@ export class GameService {
         const loot=prog.loot??=emptyLoot();loot.arcadeStreak=won?(loot.arcadeStreak??0)+1:0;
         if(loot.arcadeStreak>=3){loot.arcadeStreak=0;loot.secretTickets=(loot.secretTickets??0)+1;specialReward='3連勝！ 裏ボス挑戦権 +1';}
       }
+      const unlocked=recordMastery(prog,r.playMode,p,s,won);if(r.cup?.finished){const winCup=(r.cup.scores[p.id]??0)===Math.max(...r.participants.map(x=>r.cup!.scores[x.id]??0));unlocked.push(...recordMastery(prog,'PARTY_CUP',{...p,score:r.cup.scores[p.id]??0},s,winCup));}
+      if(unlocked.length)specialReward+=(specialReward?' ／ ':'')+'マスタリー報酬 '+unlocked.length+'個';
       prog.arcadeMatches=(prog.arcadeMatches??0)+1;
       if(won){prog.arcadeWins=(prog.arcadeWins??0)+1;if(r.playMode==='PARTY_BOMB')prog.bombWins=(prog.bombWins??0)+1;if(r.playMode==='CHAOS_RACE')prog.chaosWins=(prog.chaosWins??0)+1;}
       if(r.playMode==='WORLD_RAID'){const raid=this.currentWorldRaid();const contribution=Math.min(raid.hp,s.damage??0);raid.hp-=contribution;specialReward='全体レイドに '+contribution+' ダメージ貢献！';}

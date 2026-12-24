@@ -1,3 +1,4 @@
+import {PARTY_CARDS,PARTY_MODES,PARTY_RULES,DEFAULT_CARDS,CARD_ACTIONS,actionCard,partyLevel,PARTY_MILESTONES} from '../../../shared/games/party.js';
 import {CHAOS_MODES,CHAOS_CONFIG,isChaosMode,isCoopChaos,arcadeWon,isArcadeMode,ROOM_DURATIONS,type ChaosDifficulty} from '../../../shared/games/chaos.js';
 import { bindTypingInput, validTypingKey, validTypingChar } from '../services/typingInput.js';
 import { setTypingSpans } from '../services/typingHud.js';
@@ -27,6 +28,7 @@ const ROOM_MODE_LABEL = {
   COOP_BOSS: '🐉 CPU協力ボス練習',
   PARTY_BOMB: '💣 TYPING BOMB（最大8人）',
   CHAOS_RACE: '⚡ CHAOS RACE（最大8人）',
+  PARTY_CUP:'🏆 PARTY CUP（3〜10試合）',
   ...Object.fromEntries(CHAOS_MODES.map(mode=>[mode,CHAOS_CONFIG[mode].icon+' '+CHAOS_CONFIG[mode].name])),
 } as Record<RoomPlayMode,string>;
 
@@ -416,10 +418,11 @@ export class OnlineModeController {
       setTypingSpans(elR, [['romaji-done',d.typedRomaji],['romaji-next',next],['romaji-todo',rest]]);
     }
     if(this.isArcade()&&this.activeRoom.arcade){
-      const a=this.activeRoom.arcade,me=this.arcadePlayer(),mode=this.activeRoom.playMode,bomb=mode==='PARTY_BOMB',duel=mode==='SPELL_DUEL'||mode==='WORD_CARD',treasure=mode==='TREASURE_RACE',t=a.team;
+      const a=this.activeRoom.arcade,me=this.arcadePlayer(),mode=this.activeRoom.playMode,bomb=mode==='PARTY_BOMB',duel=['SPELL_DUEL','WORD_CARD','TYPING_DISASTER','TYPING_ALCHEMY','MONSTER_ARENA','TYPING_WAR'].includes(mode),treasure=mode==='TREASURE_RACE',t=a.team;
       const fuse=Math.max(0,Math.ceil(((a.fuseEndsAt??0)-a.serverNow-(Date.now()-this.arcadeReceivedAt))/1000));
       const holder=this.activeRoom.participants.find(p=>p.id===a.holderId);
       if(elT)elT.textContent=bomb?`爆発まで ${fuse}秒 • ${holder?.displayName??''} • 残り ${Math.ceil(this.timeLeftSec)}秒`:`残り ${Math.ceil(this.timeLeftSec)}秒 • スキル ${me?.charge??0}/2`;
+      const extra=this.overlay.querySelector<HTMLElement>('#party-live-details');if(extra&&a.party){const x=a.party;extra.textContent=[x.variant,x.rule?'ルール '+x.rule:'',this.activeRoom.cup?'カップ '+this.activeRoom.cup.round+'/'+this.activeRoom.cup.total:'',me?.bag?'未確保 '+me.bag:'',me?.materials?'素材 '+me.materials:'',me?.armor?'防御 '+me.armor:'',mode==='TYPING_SHOOTER'?'弾薬 '+(me?.energy??0)+'/6':'',mode==='CHAOS_RACE'&&x.variant==='分岐コース'?'速攻ルート：加速 / 安全ルート：防御':'',x.enemyHp&&['TYPING_SHOOTER','TYPING_DEFENSE'].includes(mode)?'敵HP '+x.enemyHp.join(' / '):'',x.bossParts&&mode==='WORLD_RAID'?'部位HP '+x.bossParts.join(' / '):'',x.fort&&mode==='WORD_CONQUEST'?'防壁 '+x.fort.join(' / '):'',x.resource&&['TYPING_TOWER','TYPING_FACTORY'].includes(mode)?'資材 '+x.resource:'',x.orders&&mode==='CHAOS_COOKING'?'注文 '+x.orders:'',me?.combo?'連続 '+me.combo:''].filter(Boolean).join(' ｜ ');}
       const msg=this.overlay.querySelector('#arcade-event');if(msg)msg.textContent=me?.eliminated?'脱落！ 試合を観戦中':this.errorMsg||(this.arcadePending?'送信中…':a.event);
       const team=this.overlay.querySelector<HTMLElement>('#arcade-team');
       if(team&&mode==='WORD_CONQUEST'){team.hidden=false;team.textContent='🔴 赤 '+(a.teamScores?.[0]??0)+' vs 🔵 青 '+(a.teamScores?.[1]??0)+' ｜ '+a.territories?.map(x=>x===0?'🔴':x===1?'🔵':'⚪').join(' ');}
@@ -429,10 +432,10 @@ export class OnlineModeController {
         const hazard=Math.max(0,Math.ceil((t.nextHazardAt-a.serverNow-(Date.now()-this.arcadeReceivedAt))/1000));
         team.innerHTML=`<div class="chaos-team-line"><strong>${goal} ${t.progress}/${t.target}${t.stages>1?'　ステージ '+t.stage+'/'+t.stages:''}</strong><span>${(mode==='TYPING_DEFENSE'||mode==='TYPING_FACTORY')?'設備 Lv.'+(t.upgrades+1):''}</span></div><div class="arcade-progress"><i style="width:${Math.round(t.progress/t.target*100)}%"></i></div><div class="chaos-team-line"><span>${hpLabel} ${t.hp}/${t.maxHp}</span><span>次の危険まで ${hazard}秒</span></div><div class="arcade-progress chaos-danger"><i style="width:${Math.round(t.hp/t.maxHp*100)}%"></i></div>`;
       }
-      this.overlay.querySelectorAll<HTMLButtonElement>('[data-arcade-action]').forEach(b=>b.disabled=!me?.charge||!!this.arcadePending||!!me?.eliminated||(b.dataset.arcadeAction==='shield'&&me.shield)||mode==='WORD_CARD'&&!me?.cards?.includes(b.dataset.arcadeAction as ArcadeAction)||b.dataset.arcadeAction==='boost'&&(mode==='TYPING_DEFENSE'||mode==='TYPING_FACTORY')&&(t?.upgrades??0)>=3);
-      const sig=this.activeRoom.participants.map(p=>p.id+':'+p.progress+':'+p.score+':'+a.players[p.id]?.eliminated+':'+a.players[p.id]?.shield+':'+a.players[p.id]?.hp).join('|')+a.holderId;
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-arcade-action]').forEach(b=>b.disabled=!me?.charge||!!this.arcadePending||!!me?.eliminated||(b.dataset.arcadeAction==='shield'&&me.shield&&mode!=='WORD_CARD')||mode==='WORD_CARD'&&!this.activeRoom?.enhanced&&!me?.cards?.includes(b.dataset.arcadeAction as ArcadeAction)||mode==='PARTY_BOMB'&&!a.party?.bombIds?.includes(this.myId()??'')||b.dataset.arcadeAction==='boost'&&(mode==='TYPING_DEFENSE'||mode==='TYPING_FACTORY')&&(t?.upgrades??0)>=3);
+      const sig=this.activeRoom.participants.map(p=>p.id+':'+p.progress+':'+p.score+':'+a.players[p.id]?.eliminated+':'+a.players[p.id]?.shield+':'+a.players[p.id]?.hp).join('|')+a.holderId+JSON.stringify(a.party?.bombIds??[]);
       if(elB&&(elB!==this.boardElement||sig!==this.boardSignature)){this.boardElement=elB;this.boardSignature=sig;
-        elB.innerHTML=this.activeRoom.participants.map(p=>`<div class="arcade-player ${p.id===a.holderId?'has-bomb':''} ${a.players[p.id]?.eliminated?'eliminated':''}"><strong>${p.id===a.holderId?'💣 ':''}${a.players[p.id]?.shield?'🛡 ':''}${escapeHtml(p.displayName)}${p.id===this.myId()?' (自分)':''}</strong><span>${bomb?(a.players[p.id]?.eliminated?'脱落':'生存'):duel?'HP '+(a.players[p.id]?.hp??0):treasure?'💎 '+p.score:mode==='WORD_CONQUEST'?((a.players[p.id]?.teamId===0?'🔴 赤':'🔵 青')+' 貢献 '+p.score):mode==='TYPING_GHOST'?p.score+'文字':t?'入力 '+(a.players[p.id]?.wordIndex??0):Math.round(p.progress)+'%'}</span>${bomb||treasure||t?'':`<div class="arcade-progress"><i style="width:${Math.round(p.progress)}%"></i></div>`}</div>`).join('');
+        elB.innerHTML=this.activeRoom.participants.map(p=>`<div class="arcade-player ${(p.id===a.holderId||a.party?.bombIds?.includes(p.id))?'has-bomb':''} ${a.players[p.id]?.eliminated?'eliminated':''}"><strong>${(p.id===a.holderId||a.party?.bombIds?.includes(p.id))?'💣 ':''}${a.players[p.id]?.shield?'🛡 ':''}${escapeHtml(p.displayName)}${p.id===this.myId()?' (自分)':''}</strong><span>${bomb?(a.players[p.id]?.eliminated?'脱落':'生存'):duel?'HP '+(a.players[p.id]?.hp??0):treasure||mode==='TYPING_HEIST'?'💎 '+p.score:mode==='TYPING_ERROR'?p.score+'点':mode==='WORD_CONQUEST'?((a.players[p.id]?.teamId===0?'🔴 赤':'🔵 青')+' 貢献 '+p.score):mode==='TYPING_GHOST'?p.score+'文字':t?'入力 '+(a.players[p.id]?.wordIndex??0):Math.round(p.progress)+'%'}</span>${bomb||treasure||t?'':`<div class="arcade-progress"><i style="width:${Math.round(p.progress)}%"></i></div>`}</div>`).join('');
       }
       return;
     }
@@ -525,7 +528,7 @@ export class OnlineModeController {
             <span class="romaji-done">${escapeHtml(d.typedRomaji)}</span>${next ? `<span class="romaji-next">${escapeHtml(next)}</span>` : ''}<span class="romaji-todo">${escapeHtml(rest)}</span>
           </div>
           <div class="romaji-hint">英数モード（半角英字・-）のみ</div><input id="online-mobile-input" class="sr-only-input" type="text" autocomplete="off" />
-          ${this.isArcade()?`<div id="arcade-team" class="chaos-team" ${room.arcade?.team?'':'hidden'}></div><div id="arcade-event" class="arcade-event" aria-live="polite"></div><div class="arcade-skills">${Object.entries(isChaosMode(room.playMode)?CHAOS_CONFIG[room.playMode].actions:room.playMode==='CHAOS_RACE'?{boost:'⚡ 加速 +12%',jam:'💥 首位妨害 -10%',shield:'🛡 防御'}:{}).map(([action,label])=>`<button class="rpg-btn" data-arcade-action="${action}">${label}</button>`).join('')}</div>`:''}
+          ${this.isArcade()?`<div id="arcade-team" class="chaos-team" ${room.arcade?.team?'':'hidden'}></div><div id="party-live-details" class="chaos-team" aria-live="off"></div><div id="arcade-event" class="arcade-event" aria-live="polite"></div><div class="arcade-skills">${Object.entries(room.playMode==='WORD_CARD'&&room.enhanced?Object.fromEntries(CARD_ACTIONS.map(action=>[action,actionCard(room.participants.find(p=>p.id===this.myId())?.advancedDeck,action)?.name??action])):room.playMode==='PARTY_BOMB'&&room.enhanced?{boost:'💣 緊急パス'}:isChaosMode(room.playMode)?CHAOS_CONFIG[room.playMode].actions:room.playMode==='CHAOS_RACE'?{boost:'⚡ 加速 +12%',jam:'💥 首位妨害 -10%',shield:'🛡 防御'}:{}).map(([action,label])=>`<button class="rpg-btn" data-arcade-action="${action}">${label}</button>`).join('')}</div>`:''}
           <div id="onl-board" style="margin-top:12px; display:flex; flex-direction:column; gap:6px; text-align:left;">
             ${room.participants
               .map(
@@ -574,7 +577,9 @@ export class OnlineModeController {
             </div>
           </div>
 
-          ${r.playMode==='WORD_CARD'&&r.status!=='PLAYING'?`<form id="card-deck" class="tw-settings"><strong>デッキ編集（3枚）</strong>${(r.participants.find(p=>p.id===this.myId())?.cardDeck??['boost','shield','jam']).map((card,i)=>`<select class="form-input" data-deck-slot="${i}">${[['boost','攻撃'],['shield','防御'],['jam','治療']].map(([v,label])=>`<option value="${v}" ${card===v?'selected':''}>${label}</option>`).join('')}</select>`).join('')}<button class="rpg-btn" type="submit">デッキ保存</button></form>`:''}
+          ${r.cup?`<div class="chaos-team"><b>🏆 PARTY CUP ${r.cup.round}/${r.cup.total} ${r.cup.finished?'終了':''}</b><div>${[...r.participants].sort((a,b)=>(r.cup!.scores[b.id]??0)-(r.cup!.scores[a.id]??0)).map(p=>`<p>${escapeHtml(p.displayName)}：${r.cup!.scores[p.id]??0} pt</p>`).join('')}</div><small>${r.cup.history.map(h=>ROOM_MODE_LABEL[h.mode]).join(' → ')}</small></div>`:''}
+          ${r.enhanced&&r.status!=='PLAYING'&&(r.cup||['WORD_CARD','MONSTER_ARENA','TYPING_SHOOTER'].includes(r.playMode))?`<form id="party-loadout" class="tw-settings"><strong>デッキ・装備構築</strong><label>カード3枚（54種類）</label>${(r.participants.find(p=>p.id===this.myId())?.advancedDeck??DEFAULT_CARDS).map((id,i)=>`<select class="form-input" data-party-card="${i}">${PARTY_CARDS.map(c=>`<option value="${c.id}" ${id===c.id?'selected':''}>${c.name} / 威力${c.power}</option>`).join('')}</select>`).join('')}<label>戦闘タイプ<select id="party-loadout-type" class="form-input">${[['slime','スライム／標準'],['golem','ゴーレム／防御'],['dragon','ドラゴン／火力'],['heavy','重火砲'],['rapid','速射砲']].map(([id,label])=>`<option value="${id}" ${r.participants.find(p=>p.id===this.myId())?.loadout===id?'selected':''}>${label}</option>`).join('')}</select></label><button type="submit" class="rpg-btn">構築を保存</button></form>`:''}
+          ${r.playMode==='WORD_CARD'&&!r.enhanced&&r.status!=='PLAYING'?`<form id="card-deck" class="tw-settings"><strong>デッキ編集（3枚）</strong>${(r.participants.find(p=>p.id===this.myId())?.cardDeck??['boost','shield','jam']).map((card,i)=>`<select class="form-input" data-deck-slot="${i}">${[['boost','攻撃'],['shield','防御'],['jam','治療']].map(([v,label])=>`<option value="${v}" ${card===v?'selected':''}>${label}</option>`).join('')}</select>`).join('')}<button class="rpg-btn" type="submit">デッキ保存</button></form>`:''}
           ${
             this.matchFinished && this.matchResultSummary
               ? `
@@ -605,8 +610,8 @@ export class OnlineModeController {
               .join('')}
           </div>
 
-          <button class="rpg-btn rpg-btn-emerald" id="btn-start-room-match" ${r.hostId!==this.myId()?'disabled':''} style="width:100%; font-size:16px;">
-            ▶ ${r.status==='FINISHED'?'もう一度遊ぶ':'マッチ開始'}
+          <button class="rpg-btn rpg-btn-emerald" id="btn-start-room-match" ${r.hostId!==this.myId()||r.cup?.finished?'disabled':''} style="width:100%; font-size:16px;">
+            ▶ ${r.cup?.finished?'カップ終了':r.cup&&r.cup.round>0?'次の試合':r.status==='FINISHED'?'もう一度遊ぶ':'マッチ開始'}
           </button>
         </div>
       `;
@@ -623,11 +628,16 @@ export class OnlineModeController {
               <option value="VERSUS_RACE" ${this.preferredRoomMode==='VERSUS_RACE'?'selected':''}>🏁 オンライン対戦レース</option>
               <option value="COOP_BOSS" ${this.preferredRoomMode==='COOP_BOSS'?'selected':''}>🐉 CPU協力ボス練習</option>
               <option value="PARTY_BOMB" ${this.preferredRoomMode==='PARTY_BOMB'?'selected':''}>💣 TYPING BOMB</option><option value="CHAOS_RACE" ${this.preferredRoomMode==='CHAOS_RACE'?'selected':''}>⚡ CHAOS RACE</option>
+              <option value="PARTY_CUP" ${this.preferredRoomMode==='PARTY_CUP'?'selected':''}>🏆 PARTY CUP</option>
               ${CHAOS_MODES.map(mode=>`<option value="${mode}" ${this.preferredRoomMode===mode?'selected':''}>${ROOM_MODE_LABEL[mode]}</option>`).join('')}
             </select>
             <div id="chaos-mode-description" class="mode-desc">${isChaosMode(this.preferredRoomMode)?CHAOS_CONFIG[this.preferredRoomMode].description:''}</div>
             <label>人数上限<select class="form-input" id="room-max-sel"><option value="8">8人（モード上限まで）</option><option value="4">4人</option><option value="2">2人</option></select></label>
             <label>試合時間（新・アーケードモード）<select class="form-input" id="room-duration-sel"><option value="0">標準</option>${ROOM_DURATIONS.map(x=>`<option value="${x}">${x}秒</option>`).join('')}</select></label>
+            <label>特殊ルール<select id="party-rules" class="form-input"><option value="off">OFF（通常）</option><option value="on">ON（ランダム）</option></select></label>
+            <label>CPU難易度<select id="party-cpu" class="form-input">${Array.from({length:10},(_,i)=>`<option value="${i+1}" ${i===3?'selected':''}>Lv.${i+1}</option>`).join('')}</select></label>
+            <label>カップ試合数<select id="party-rounds" class="form-input"><option>3</option><option>5</option><option>10</option></select></label>
+            <label>ゴースト相手<select id="party-ghost" class="form-input"><option value="">自己ベスト</option>${apiClient.getFriends().map(f=>`<option value="${escapeHtml(f.userId)}">${escapeHtml(f.displayName)}</option>`).join('')}</select></label>
             <label>協力モード難易度<select class="form-input" id="room-difficulty-sel"><option value="easy">やさしい</option><option value="normal" selected>ふつう</option><option value="hard">むずかしい</option></select></label>
             <select class="form-input" id="room-vis-sel">
               <option value="public">🌐 公開ルーム（ロビーに表示）</option>
@@ -636,6 +646,8 @@ export class OnlineModeController {
             <button type="submit" class="rpg-btn rpg-btn-emerald">ルームを作成する</button>
           </form>
 
+          <details class="chaos-team"><summary>🏅 ミニゲーム・マスタリー</summary><p>実績：${(apiClient.getWorldProgress()?.partyAchievements??[]).map(escapeHtml).join(' ／ ')||'未解除'}</p>${PARTY_MODES.map(mode=>{const m=apiClient.getWorldProgress()?.partyMastery?.[mode],lv=partyLevel(m?.xp??0);return `<div class="tw-settings"><b>${ROOM_MODE_LABEL[mode]}</b><small>Lv.${lv} / 100 ｜ ${m?.xp??0} XP ｜ ${m?.wins??0}勝 ｜ 最高連勝 ${m?.bestStreak??0} ｜ ノーミス ${m?.perfect??0}</small><div class="arcade-progress"><i style="width:${lv}%"></i></div></div>`;}).join('')}</details>
+          <details class="chaos-team"><summary>🏆 モード別ランキング</summary><form id="party-ranking-form" class="tw-settings"><select id="party-rank-mode" class="form-input">${PARTY_MODES.map(mode=>`<option value="${mode}">${ROOM_MODE_LABEL[mode]}</option>`).join('')}</select><select id="party-rank-scope" class="form-input"><option value="GLOBAL">全体</option><option value="FRIENDS">フレンド</option></select><select id="party-rank-sort" class="form-input"><option value="score">ハイスコア</option><option value="wins">勝利数</option><option value="streak">連勝記録</option><option value="season">今月勝利</option></select><button class="rpg-btn">表示</button></form><div id="party-ranking-output"></div></details>
           <h3 style="font-size:15px; color:#fde047; margin:16px 0 8px;">🔑 ルームコードで参加</h3>
           <form id="form-join-code" style="display:flex; gap:8px;">
             <input class="form-input" id="room-code-inp" placeholder="発行されたルームコード" style="flex:1;" />
@@ -787,7 +799,7 @@ export class OnlineModeController {
       const mode = (this.overlay.querySelector<HTMLSelectElement>('#room-mode-sel')?.value || 'VERSUS_RACE') as RoomPlayMode;
       const isPublic = (this.overlay.querySelector<HTMLSelectElement>('#room-vis-sel')?.value || 'public') === 'public';
       try {
-        this.activeRoom = await apiClient.createOnlineRoom(name,mode,isPublic,Number(this.overlay.querySelector<HTMLSelectElement>('#room-max-sel')?.value??8),Number(this.overlay.querySelector<HTMLSelectElement>('#room-duration-sel')?.value??0),(this.overlay.querySelector<HTMLSelectElement>('#room-difficulty-sel')?.value??'normal') as ChaosDifficulty);
+        this.activeRoom = await apiClient.createOnlineRoom(name,mode,isPublic,Number(this.overlay.querySelector<HTMLSelectElement>('#room-max-sel')?.value??8),Number(this.overlay.querySelector<HTMLSelectElement>('#room-duration-sel')?.value??0),(this.overlay.querySelector<HTMLSelectElement>('#room-difficulty-sel')?.value??'normal') as ChaosDifficulty,true,this.overlay.querySelector<HTMLSelectElement>('#party-rules')?.value==='on',Number(this.overlay.querySelector<HTMLSelectElement>('#party-cpu')?.value??4),Number(this.overlay.querySelector<HTMLSelectElement>('#party-rounds')?.value??3),mode==='TYPING_GHOST'?this.overlay.querySelector<HTMLSelectElement>('#party-ghost')?.value??'':'');
         this.statusMsg = `ルームを作成しました！コード: ${this.activeRoom.roomCode}`;
         this.errorMsg = '';
         this.render();
@@ -830,6 +842,8 @@ export class OnlineModeController {
       });
     });
 
+    this.overlay.querySelector('#party-loadout')?.addEventListener('submit',async e=>{e.preventDefault();if(!this.activeRoom)return;try{const deck=Array.from(this.overlay.querySelectorAll<HTMLSelectElement>('[data-party-card]')).map(x=>x.value);this.activeRoom=await apiClient.setPartyLoadout(this.activeRoom.id,deck,this.overlay.querySelector<HTMLSelectElement>('#party-loadout-type')!.value);this.errorMsg='';}catch(err){this.errorMsg=String(err);}this.render();});
+    this.overlay.querySelector('#party-ranking-form')?.addEventListener('submit',async e=>{e.preventDefault();const out=this.overlay.querySelector<HTMLElement>('#party-ranking-output')!;try{const rows=await apiClient.getPartyRanking(this.overlay.querySelector<HTMLSelectElement>('#party-rank-mode')!.value as RoomPlayMode,this.overlay.querySelector<HTMLSelectElement>('#party-rank-scope')!.value,this.overlay.querySelector<HTMLSelectElement>('#party-rank-sort')!.value);out.innerHTML=rows.map((x,i)=>`<p>#${i+1} ${escapeHtml(x.name)} Lv.${x.level} ｜ ${x.score}点 ｜ ${x.wins}勝 ｜ 今月${x.season}勝</p>`).join('')||'記録なし';}catch(err){out.textContent=String(err);}});
     this.overlay.querySelector('#card-deck')?.addEventListener('submit',async e=>{e.preventDefault();if(!this.activeRoom)return;const deck=Array.from(this.overlay.querySelectorAll<HTMLSelectElement>('[data-deck-slot]')).map(x=>x.value as ArcadeAction);try{this.activeRoom=await apiClient.setCardDeck(this.activeRoom.id,deck);this.errorMsg='';}catch(err){this.errorMsg=String(err);}this.render();});
     this.overlay.querySelector('#btn-bot-fill')?.addEventListener('click',async()=>{const r=this.activeRoom;if(!r)return;try{this.activeRoom=await apiClient.setRoomBotFill(r.id,r.botFill===false);this.render();}catch(err){this.errorMsg=String(err);this.render();}});
     this.overlay.querySelectorAll<HTMLButtonElement>('[data-remove-bot]').forEach(b=>b.addEventListener('click',async()=>{const r=this.activeRoom;if(!r)return;try{this.activeRoom=await apiClient.removeBotFromRoom(r.id,b.dataset.removeBot!);this.render();}catch(err){this.errorMsg=String(err);this.render();}}));
